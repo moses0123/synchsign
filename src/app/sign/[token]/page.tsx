@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDown, Ban, Check, Mail, MailCheck, CheckCircle2, Clock, Download, FileSignature, KeyRound, Loader2, Lock, MoreVertical,
-  Award, ShieldCheck, XCircle,
+  Award, MapPin, MessageCircle, ShieldCheck, XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Button, Modal, api } from "@/components/ui";
@@ -15,15 +15,16 @@ import { SignatureModal } from "@/components/signature-pad";
 import type { Field } from "@/lib/types";
 import { FIELD_META, todayString } from "@/lib/fields";
 import { cn } from "@/lib/utils";
+import { collectDevice, getLocation, type GeoResult } from "@/lib/client-evidence";
 
 interface SignData {
   title: string; ownerName: string; ownerEmail: string; status: string; locked: boolean; wrongCode?: boolean;
-  lockReason?: "code" | "email"; maskedEmail?: string;
+  lockReason?: "code" | "email"; maskedEmail?: string; maskedPhone?: string | null;
   recipient: { id: string; name: string; email: string; role: string; status: string; color: string };
   message?: string; pages?: { w: number; h: number }[]; canAct?: boolean; waitingOnOthers?: boolean; completedAvailable?: boolean; certificateAvailable?: boolean;
   recipients?: { id: string; name: string; role: string; status: string; color: string; order: number }[];
   myFields?: Field[]; otherFields?: Field[];
-  allowDecline?: boolean; consentText?: string;
+  allowDecline?: boolean; consentText?: string; location?: "off" | "optional" | "required";
   saved?: { signature?: string | null; initials?: string | null; company?: string; title?: string } | null;
 }
 
@@ -46,6 +47,9 @@ export default function SignPage({ params }: { params: Promise<{ token: string }
   const [menu, setMenu] = useState(false);
   const [pulse, setPulse] = useState<string | null>(null);
   const codeRef = useRef("");
+  const openedAt = useRef<number>(0);
+  const geoRef = useRef<GeoResult | null>(null);
+  const [geoState, setGeoState] = useState<GeoResult["status"] | "asking" | null>(null);
 
   const headers = useCallback((): Record<string, string> => (codeRef.current ? { "x-access-code": codeRef.current } : {}), []);
 
@@ -106,8 +110,28 @@ export default function SignPage({ params }: { params: Promise<{ token: string }
     if (remaining.length) { toast.error(`${remaining.length} required field${remaining.length > 1 ? "s" : ""} left`); nextField(); return; }
     setFinishing(true);
     try {
+      const mode = data?.location ?? "off";
+      let geo: GeoResult | null = null;
+      if (mode !== "off") {
+        setGeoState("asking");
+        geo = await getLocation(mode === "required" ? 15_000 : 8_000);
+        if (geo.status !== "captured" && geoRef.current?.status === "captured") geo = geoRef.current; // keep the earlier fix if a fresh one fails
+        setGeoState(geo.status);
+        if (mode === "required" && geo.status !== "captured") {
+          toast.error(geo.status === "denied"
+            ? "This document requires your location. Allow location for this site in your browser settings, then tap Finish again."
+            : "We couldn't get your location. Turn on location services and try again.", { duration: 8000 });
+          setFinishing(false); return;
+        }
+      }
+      const device = await collectDevice();
+      const evidence = {
+        device, geoStatus: mode === "off" ? "off" : geo?.status ?? "unsupported",
+        geo: geo?.status === "captured" ? { lat: geo.lat, lng: geo.lng, accuracy: geo.accuracy } : null,
+        elapsedMs: openedAt.current ? Math.round(performance.now() - openedAt.current) : undefined,
+      };
       const res = await api<{ completed: boolean }>(`/api/sign/${token}/complete`, {
-        method: "POST", headers: headers(), json: { values, adopt: data?.saved && !data.saved.signature ? adopted : undefined },
+        method: "POST", headers: headers(), json: { values, adopt: data?.saved && !data.saved.signature ? adopted : undefined, evidence },
       });
       navigator.vibrate?.([20, 60, 20]);
       setDone(res);
@@ -145,7 +169,7 @@ export default function SignPage({ params }: { params: Promise<{ token: string }
   if (!data) return <div className="grid min-h-dvh place-items-center"><Loader2 className="h-8 w-8 animate-spin text-sky-500" /></div>;
 
   if (data.locked && data.lockReason === "email") return shell(
-    <EmailVerify token={token} headers={headers} maskedEmail={data.maskedEmail ?? ""} ownerName={data.ownerName} title={data.title} onVerified={load} />,
+    <EmailVerify token={token} headers={headers} maskedEmail={data.maskedEmail ?? ""} maskedPhone={data.maskedPhone ?? null} ownerName={data.ownerName} title={data.title} onVerified={load} />,
   );
 
   if (data.locked) return shell(
@@ -225,11 +249,22 @@ export default function SignPage({ params }: { params: Promise<{ token: string }
         <span><strong className="font-display text-xl">{data.pages?.length}</strong><span className="block text-xs text-muted">pages</span></span>
         <span><strong className="font-display text-xl">{fields.length}</strong><span className="block text-xs text-muted">fields for you</span></span>
       </div>
-      <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 text-left text-xs leading-relaxed text-muted">
+      {data.location && data.location !== "off" && (
+        <p className="mt-6 flex items-start gap-2.5 rounded-xl bg-surface-2 p-3 text-left text-xs leading-relaxed text-muted">
+          <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+          <span>{data.location === "required"
+            ? <><strong className="text-ink">Location required.</strong> Your browser will ask to share your location. It&apos;s recorded with your signature, together with your IP address and device, as evidence.</>
+            : <>Your browser will ask to share your location. It&apos;s recorded with your signature as evidence — you can decline.</>}</span>
+        </p>
+      )}
+      <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3 text-left text-xs leading-relaxed text-muted">
         <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-sky-500" />
-        {data.consentText || "I agree to use electronic records and signatures."} <span className="text-ink">({r.name}, {r.email})</span>
+        <span>{data.consentText || "I agree to use electronic records and signatures."} <span className="text-ink">({r.name}, {r.email})</span></span>
       </label>
-      <Button size="lg" className="mt-4 w-full" disabled={!consent} onClick={() => { setStarted(true); setTimeout(nextField, 900); }}>
+      <Button size="lg" className="mt-4 w-full" disabled={!consent} onClick={() => {
+        setStarted(true); openedAt.current = performance.now(); setTimeout(nextField, 900);
+        if (data.location && data.location !== "off") { setGeoState("asking"); getLocation(10_000, 0).then((g) => { geoRef.current = g; setGeoState(g.status); }); }
+      }}>
         <FileSignature className="h-5 w-5" />Review &amp; {isApprover ? "approve" : "sign"}
       </Button>
       {data.allowDecline !== false && <button onClick={() => setDeclineOpen(true)} className="mt-3 text-sm font-semibold text-muted hover:text-rose-500">Decline to sign</button>}
@@ -283,7 +318,14 @@ export default function SignPage({ params }: { params: Promise<{ token: string }
               ))}
             </>
           )} />
-        <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-muted"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" />Secured by SyncSign · every action is recorded in the audit trail</p>
+        <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-muted"><ShieldCheck className="h-3.5 w-3.5 text-sky-500" />Secured by SyncSign · your IP address{data.location !== "off" ? ", location" : ""} and device are recorded with your signature</p>
+        {data.location && data.location !== "off" && geoState && geoState !== "asking" && geoState !== "captured" && (
+          <p className={cn("mx-auto mt-3 flex max-w-md items-start gap-2 rounded-lg px-3 py-2 text-xs", data.location === "required" ? "bg-amber-500/10 text-amber-800 dark:text-amber-300" : "bg-surface-2 text-muted")}>
+            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            {geoState === "denied" ? (data.location === "required" ? "Location is blocked. This document can't be finished until you allow location for this site in your browser settings." : "You chose not to share your location. You can still finish.")
+              : data.location === "required" ? "We couldn't get your location yet. Make sure location services are on — we'll try again when you finish." : "Location isn't available on this device. You can still finish."}
+          </p>
+        )}
       </main>
 
       {/* Floating guide */}
@@ -299,7 +341,7 @@ export default function SignPage({ params }: { params: Promise<{ token: string }
             ) : (
               <motion.button key="finish" initial={{ y: 30, opacity: 0, scale: 0.9 }} animate={{ y: 0, opacity: 1, scale: 1 }} exit={{ opacity: 0 }} onClick={finish} disabled={finishing}
                 className="flex h-14 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 font-semibold text-white shadow-[0_10px_30px_-10px_rgb(16_185_129/.8)] active:scale-[.98]">
-                {finishing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Check className="h-5 w-5" />}{isApprover ? "Approve & finish" : "Finish signing"}
+                {finishing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Check className="h-5 w-5" />}{finishing && geoState === "asking" ? "Getting your location…" : isApprover ? "Approve & finish" : "Finish signing"}
               </motion.button>
             )}
           </AnimatePresence>
@@ -367,25 +409,27 @@ function DeclineModal({ open, onClose, reason, setReason, onDecline }: { open: b
   );
 }
 
-function EmailVerify({ token, headers, maskedEmail, ownerName, title, onVerified }: {
-  token: string; headers: () => Record<string, string>; maskedEmail: string; ownerName: string; title: string; onVerified: () => Promise<unknown>;
+function EmailVerify({ token, headers, maskedEmail, maskedPhone, ownerName, title, onVerified }: {
+  token: string; headers: () => Record<string, string>; maskedEmail: string; maskedPhone: string | null; ownerName: string; title: string; onVerified: () => Promise<unknown>;
 }) {
   const [sent, setSent] = useState(false);
+  const [channel, setChannel] = useState<"email" | "whatsapp">("email");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [wait, setWait] = useState(0);
   useEffect(() => { if (wait <= 0) return; const t = setTimeout(() => setWait((w) => w - 1), 1000); return () => clearTimeout(t); }, [wait]);
 
-  async function send() {
+  async function send(via: "email" | "whatsapp" = channel) {
     setBusy(true); setError(null);
     try {
-      await api(`/api/sign/${token}/verify-email`, { method: "POST", headers: headers(), json: { action: "send" } });
-      setSent(true); setWait(45); setCode("");
-      toast.success(`Code sent to ${maskedEmail}`);
+      await api(`/api/sign/${token}/verify-email`, { method: "POST", headers: headers(), json: { action: "send", channel: via } });
+      setChannel(via); setSent(true); setWait(45); setCode("");
+      toast.success(via === "whatsapp" ? `Code sent on WhatsApp to ${maskedPhone}` : `Code sent to ${maskedEmail}`);
     } catch (e) { setError((e as Error).message); }
     setBusy(false);
   }
+  const dest = channel === "whatsapp" ? `WhatsApp ${maskedPhone}` : maskedEmail;
   async function verify(e: React.FormEvent) {
     e.preventDefault();
     if (code.replace(/\D/g, "").length !== 6) { setError("Enter the 6-digit code from the email"); return; }
@@ -401,23 +445,37 @@ function EmailVerify({ token, headers, maskedEmail, ownerName, title, onVerified
     <div>
       <span className="mx-auto mt-6 grid h-14 w-14 place-items-center rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400"><MailCheck className="h-7 w-7" /></span>
       <h1 className="mt-4 font-display text-xl font-bold">Confirm it&apos;s you</h1>
-      <p className="mt-2 text-sm text-muted"><strong>{ownerName}</strong> sent you “{title}” and asked us to confirm your email address before you open it.</p>
+      <p className="mt-2 text-sm text-muted"><strong>{ownerName}</strong> sent you “{title}” and asked us to confirm it&apos;s really you before you open it.</p>
       {error && <p role="alert" className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/5 px-3 py-2 text-left text-sm text-rose-700 dark:text-rose-300">{error}</p>}
       {!sent ? (
         <>
-          <p className="mt-5 rounded-lg bg-surface-2 px-3 py-2.5 text-sm">We&apos;ll email a 6-digit code to <span className="font-semibold">{maskedEmail}</span></p>
-          <Button className="mt-4 w-full" size="lg" onClick={send} loading={busy}><Mail className="h-4 w-4" />Email me a code</Button>
+          <p className="mt-5 rounded-lg bg-surface-2 px-3 py-2.5 text-sm">We&apos;ll send you a 6-digit code{maskedPhone ? "" : <> at <span className="font-semibold">{maskedEmail}</span></>}</p>
+          {maskedPhone ? (
+            <div className="mt-4 grid gap-2">
+              <Button className="w-full !bg-emerald-600 hover:!bg-emerald-700" size="lg" onClick={() => send("whatsapp")} loading={busy && channel === "whatsapp"} disabled={busy}><MessageCircle className="h-4 w-4" />Send code on WhatsApp</Button>
+              <p className="-mt-1 text-xs text-muted">to {maskedPhone}</p>
+              <Button className="w-full" variant="outline" size="lg" onClick={() => send("email")} loading={busy && channel === "email"} disabled={busy}><Mail className="h-4 w-4" />Email me a code</Button>
+              <p className="-mt-1 text-xs text-muted">to {maskedEmail}</p>
+            </div>
+          ) : (
+            <Button className="mt-4 w-full" size="lg" onClick={() => send("email")} loading={busy}><Mail className="h-4 w-4" />Email me a code</Button>
+          )}
         </>
       ) : (
         <form onSubmit={verify}>
-          <p className="mt-5 text-sm text-muted">Enter the code we sent to <span className="font-semibold text-ink">{maskedEmail}</span>. It expires in 10 minutes.</p>
+          <p className="mt-5 text-sm text-muted">Enter the code we sent to <span className="font-semibold text-ink">{dest}</span>. It expires in 10 minutes.</p>
           <input autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code}
             onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
             className="input mt-4 text-center font-mono text-2xl tracking-[0.5em]" placeholder="••••••" aria-label="6-digit code" />
           <Button type="submit" className="mt-4 w-full" size="lg" loading={busy} disabled={code.length !== 6}>Verify and open document</Button>
-          <button type="button" onClick={send} disabled={wait > 0 || busy} className="mt-3 text-sm font-medium text-sky-700 disabled:text-muted dark:text-sky-400">
+          <button type="button" onClick={() => send()} disabled={wait > 0 || busy} className="mt-3 text-sm font-medium text-sky-700 disabled:text-muted dark:text-sky-400">
             {wait > 0 ? `Resend code in ${wait}s` : "Didn't get it? Send a new code"}
           </button>
+          {maskedPhone && (
+            <button type="button" onClick={() => send(channel === "whatsapp" ? "email" : "whatsapp")} disabled={busy || wait > 0} className="mt-1 block w-full text-sm font-medium text-muted hover:text-ink disabled:opacity-50">
+              {channel === "whatsapp" ? "Send it by email instead" : "Send it on WhatsApp instead"}{wait > 0 ? ` (${wait}s)` : ""}
+            </button>
+          )}
         </form>
       )}
       <p className="mt-6 border-t border-line pt-4 text-xs text-muted">Not you? Don&apos;t continue — only the person this was sent to can open it.</p>

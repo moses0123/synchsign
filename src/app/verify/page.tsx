@@ -3,14 +3,17 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { FileSearch, ShieldAlert, ShieldCheck, Loader2 } from "lucide-react";
+import { FileSearch, ShieldAlert, ShieldCheck, Loader2, FileWarning, ArrowRight } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui";
 
 export default function Verify() {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<null | { match: boolean; hash: string; id?: string; kind?: string }>(null);
+  const [result, setResult] = useState<null | {
+    match: boolean; hash: string; id?: string; kind?: string; readable?: boolean;
+    tampered?: { id: string; title: string; expectedPages: number; uploadedPages: number; changedPages: number[]; addedPages: number; removedPages: number; contentIntact: boolean };
+  }>(null);
   const [id, setId] = useState("");
 
   async function check(f?: File) {
@@ -38,7 +41,33 @@ export default function Verify() {
         </label>
 
         <AnimatePresence>
-          {result && !result.match && (
+          {result && !result.match && result.tampered && (() => {
+            const t = result.tampered;
+            const list = (n: number[]) => n.length === 1 ? `Page ${n[0]}` : `Pages ${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+            return (
+              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={`card mt-6 overflow-hidden text-left ${t.contentIntact ? "" : "border-rose-500/40"}`}>
+                <div className={`flex items-start gap-3 p-5 ${t.contentIntact ? "bg-amber-500/[.06]" : "bg-rose-500/[.06]"}`}>
+                  {t.contentIntact ? <ShieldAlert className="h-6 w-6 shrink-0 text-amber-500" /> : <FileWarning className="h-6 w-6 shrink-0 text-rose-500" />}
+                  <div className="min-w-0">
+                    <p className="font-semibold">{t.contentIntact ? "Same content, but the file was re-saved" : "This is a modified copy of a signed SyncSign document"}</p>
+                    <p className="mt-1 text-sm text-muted">Original: <span className="font-medium text-ink">“{t.title}”</span></p>
+                  </div>
+                </div>
+                <div className="space-y-2 p-5 text-sm">
+                  {t.contentIntact
+                    ? <p>Every page draws exactly what was signed, but the file&apos;s bytes differ — it was probably re-saved or its metadata was edited. Use the original signed file for anything official.</p>
+                    : <ul className="space-y-1.5">
+                        {t.changedPages.length > 0 && <li className="flex gap-2"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" /><span><strong>{list(t.changedPages)}</strong> {t.changedPages.length === 1 ? "was" : "were"} changed after signing.</span></li>}
+                        {t.addedPages > 0 && <li className="flex gap-2"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" /><span><strong>{t.addedPages}</strong> page{t.addedPages > 1 ? "s were" : " was"} added (signed document had {t.expectedPages}).</span></li>}
+                        {t.removedPages > 0 && <li className="flex gap-2"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" /><span><strong>{t.removedPages}</strong> page{t.removedPages > 1 ? "s were" : " was"} removed (signed document had {t.expectedPages}).</span></li>}
+                        <li className="flex gap-2 text-muted"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" /><span>Other pages match the signed original.</span></li>
+                      </ul>}
+                  <Link href={`/verify/${t.id}`} className="inline-flex items-center gap-1 pt-1 font-semibold text-sky-700 hover:underline dark:text-sky-400">View the original envelope record<ArrowRight className="h-4 w-4" /></Link>
+                </div>
+              </motion.div>
+            );
+          })()}
+          {result && !result.match && !result.tampered && (
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="card mt-6 flex items-start gap-3 p-5 text-left">
               <ShieldAlert className="h-6 w-6 shrink-0 text-amber-500" />
               <div><p className="font-semibold">No matching SyncSign record</p><p className="mt-1 text-sm text-muted">This file was not produced by SyncSign, or it has been modified since signing.</p>

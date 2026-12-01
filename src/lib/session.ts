@@ -22,7 +22,7 @@ export async function verifySession(token?: string | null): Promise<SessionPaylo
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secret());
-    if (payload.scope === "admin") return null; // admin tokens are not app sessions
+    if (payload.scope) return null; // admin sessions and 2FA tickets are not app sessions
     return { uid: String(payload.uid), email: String(payload.email), name: String(payload.name) };
   } catch {
     return null;
@@ -47,6 +47,27 @@ export async function verifyAdminSession(token?: string | null): Promise<(Sessio
     const { payload } = await jwtVerify(token, secret());
     if (payload.scope !== "admin") return null;
     return { uid: String(payload.uid), email: String(payload.email), name: String(payload.name), exp: Number(payload.exp) };
+  } catch {
+    return null;
+  }
+}
+
+/* ── Two-factor sign-in: short-lived ticket proving the password step passed ── */
+export type TicketScope = "2fa-app" | "2fa-admin";
+
+export async function signTicket(uid: string, scope: TicketScope) {
+  return new SignJWT({ uid, scope })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("5m")
+    .sign(secret());
+}
+
+export async function verifyTicket(token: string | undefined, scope: TicketScope): Promise<string | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, secret());
+    return payload.scope === scope && typeof payload.uid === "string" ? payload.uid : null;
   } catch {
     return null;
   }

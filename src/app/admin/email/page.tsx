@@ -153,6 +153,7 @@ export default function EmailSettings() {
         <Toggle checked={n.completed} onChange={(v) => setN({ ...n, completed: v })} label="Completed — documents ready" description="Sent to everyone when the last person signs." />
         <Toggle checked={n.declined} onChange={(v) => setN({ ...n, declined: v })} label="Declined notices to the sender" />
         <Toggle checked={n.voided} onChange={(v) => setN({ ...n, voided: v })} label="Voided notices to recipients" />
+        <Toggle checked={n.riskAlert} onChange={(v) => setN({ ...n, riskAlert: v })} label="High-risk signature alerts to the sender" description="When a signature scores high risk (for example a VPN, a shared device or a location mismatch)." />
       </Section>
     </div>
   );

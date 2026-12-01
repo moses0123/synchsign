@@ -1,9 +1,10 @@
-import type { Field, PageSize, RecipientRole, RecipientStatus, EnvelopeStatus } from "./types";
+import type { Field, PageSize, RecipientRole, RecipientStatus, EnvelopeStatus, SigningEvidence } from "./types";
 
 export interface ClientRecipient {
-  id: string; name: string; email: string; role: RecipientRole; order: number; color: string;
+  id: string; name: string; email: string; phone?: string | null; notify?: "email" | "whatsapp" | "both"; role: RecipientRole; order: number; color: string;
   status: RecipientStatus; token: string; accessCode?: string | null; link?: string; verifyEmail?: boolean; emailVerifiedAt?: string | null;
   sentAt?: string | null; viewedAt?: string | null; completedAt?: string | null; declineReason?: string | null;
+  evidence?: SigningEvidence | null;
 }
 export interface ClientEnvelope {
   _id: string; title: string; message: string; status: EnvelopeStatus; signingOrder: "sequential" | "parallel";

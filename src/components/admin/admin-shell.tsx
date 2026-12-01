@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, LogOut, Gauge, Mail, Palette, ScrollText, SlidersHorizontal, Users, Files } from "lucide-react";
+import { ArrowLeft, LogOut, Gauge, Mail, MessageCircle, Palette, ScrollText, SlidersHorizontal, Users, Files } from "lucide-react";
 import { LogoMark } from "../logo";
 import { Avatar } from "../ui";
 import { cn } from "@/lib/utils";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { href: "/admin", label: "Overview", icon: Gauge, exact: true },
   { href: "/admin/email", label: "Email (SMTP)", icon: Mail },
+  { href: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle },
   { href: "/admin/users", label: "Users", icon: Users },
   { href: "/admin/envelopes", label: "Envelopes", icon: Files },
   { href: "/admin/policies", label: "Signing & access", icon: SlidersHorizontal },

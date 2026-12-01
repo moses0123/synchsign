@@ -8,6 +8,8 @@ import { loadSigner, type TokenCtx } from "@/lib/signer";
 import type { User } from "@/lib/types";
 import { getSettings } from "@/lib/settings";
 import { maskEmail } from "@/lib/verification";
+import { whatsappReady } from "@/lib/whatsapp";
+import { maskPhone } from "@/lib/phone";
 
 export const GET = route(async (req: Request, { params }: TokenCtx) => {
   const { token } = await params;
@@ -21,7 +23,8 @@ export const GET = route(async (req: Request, { params }: TokenCtx) => {
     return NextResponse.json({ ...base, locked: true, lockReason: "code", wrongCode: Boolean(code) });
   }
   if (!emailVerified) {
-    return NextResponse.json({ ...base, recipient: { ...base.recipient, email: maskEmail(r.email) }, locked: true, lockReason: "email", maskedEmail: maskEmail(r.email) });
+    const waCode = Boolean(r.phone) && (await whatsappReady("verification"));
+    return NextResponse.json({ ...base, recipient: { ...base.recipient, email: maskEmail(r.email) }, locked: true, lockReason: "email", maskedEmail: maskEmail(r.email), maskedPhone: waCode ? maskPhone(r.phone) : null });
   }
   const canAct = env.status === "sent" && (r.status === "sent" || r.status === "viewed");
   if (canAct && r.status === "sent") {
@@ -57,6 +60,7 @@ export const GET = route(async (req: Request, { params }: TokenCtx) => {
     saved,
     identity: { accessCode: Boolean(r.accessCode), emailVerified: needsEmail },
     allowDecline: (await getSettings()).signing.allowDecline,
+    location: (await getSettings()).signing.locationCapture,
     consentText: (await getSettings()).signing.consentText,
   });
 });

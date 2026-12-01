@@ -3,7 +3,7 @@ import type { ObjectId } from "mongodb";
 import { getDb } from "./db";
 import type { Envelope } from "./types";
 
-export type NotifyKind = "viewed" | "signed" | "approved" | "declined" | "completed" | "expired";
+export type NotifyKind = "viewed" | "signed" | "approved" | "declined" | "completed" | "expired" | "risk";
 
 export async function notifyOwner(env: Pick<Envelope, "_id" | "ownerId" | "title">, kind: NotifyKind, actor: string) {
   const db = await getDb();

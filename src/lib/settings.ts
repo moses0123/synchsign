@@ -18,7 +18,7 @@ export interface EmailSettings {
 }
 
 export interface NotificationSettings {
-  invite: boolean; reminder: boolean; signerDone: boolean; completed: boolean; declined: boolean; voided: boolean;
+  invite: boolean; reminder: boolean; signerDone: boolean; completed: boolean; declined: boolean; voided: boolean; riskAlert: boolean;
 }
 
 export interface SigningSettings {
@@ -31,6 +31,8 @@ export interface SigningSettings {
   emailVerification: VerificationMode;
   /** When senders choose: is verification ticked by default for new recipients? */
   emailVerificationDefault: boolean;
+  /** GPS location at the moment of signing: off · optional (asked, can be declined) · required */
+  locationCapture: VerificationMode;
 }
 
 export type VerificationMode = "off" | "optional" | "required";
@@ -38,6 +40,8 @@ export type VerificationMode = "off" | "optional" | "required";
 export interface AccessSettings {
   registration: "open" | "domains" | "closed";
   allowedDomains: string[];
+  /** Who must use an authenticator app to sign in */
+  twoFactor: "optional" | "admins" | "everyone";
 }
 
 export interface BrandingSettings {
@@ -47,8 +51,26 @@ export interface BrandingSettings {
   emailAccent: string;
 }
 
+/* ── WhatsApp (MarichiTalks API campaigns) ── */
+export type WaKind = "invite" | "reminder" | "completed" | "verification";
+/** What goes into each {{n}} of an approved template, in order. */
+export type WaParam = "recipientName" | "recipientFirstName" | "senderName" | "orgName" | "title" | "action" | "link" | "code" | "minutes" | "blank";
+export interface WhatsAppMessage { enabled: boolean; campaignId: string; params: WaParam[]; templateText: string }
+export interface WhatsAppSettings {
+  enabled: boolean;
+  endpoint: string;
+  apiKeyEnc: string | null;   // AES-256-GCM, never sent to the browser
+  source: string;
+  countryCode: string;        // used when someone types a local number like 0977…
+  numberFormat: "intl" | "plus"; // 260977… or +260977…
+  messages: Record<WaKind, WhatsAppMessage>;
+}
+
+export const WA_KINDS: WaKind[] = ["invite", "reminder", "completed", "verification"];
+
 export interface AppSettings {
   email: EmailSettings;
+  whatsapp: WhatsAppSettings;
   notifications: NotificationSettings;
   signing: SigningSettings;
   access: AccessSettings;
@@ -59,13 +81,23 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   email: { enabled: false, host: "", port: 587, security: "starttls", user: "", passEnc: null, fromName: "SyncSign", fromEmail: "", replyTo: "", provider: "custom" },
-  notifications: { invite: true, reminder: true, signerDone: true, completed: true, declined: true, voided: true },
+  whatsapp: {
+    enabled: false, endpoint: "https://api.marichitalks.com/whatsapp-campaigns/send", apiKeyEnc: null, source: "SyncSign",
+    countryCode: "260", numberFormat: "intl",
+    messages: {
+      invite: { enabled: true, campaignId: "marichisign_invite", params: ["recipientName", "senderName", "title", "action", "link"], templateText: "" },
+      reminder: { enabled: true, campaignId: "marichisign_reminder", params: ["recipientName", "title", "senderName", "link", "blank"], templateText: "" },
+      completed: { enabled: true, campaignId: "marichisign_completed", params: ["recipientName", "title", "link"], templateText: "" },
+      verification: { enabled: true, campaignId: "marichisign_verification", params: ["code"], templateText: "" },
+    },
+  },
+  notifications: { invite: true, reminder: true, signerDone: true, completed: true, declined: true, voided: true, riskAlert: true },
   signing: {
     defaultReminderDays: 3, defaultExpiryDays: null, maxUploadMB: 20, allowDecline: true,
-    emailVerification: "optional", emailVerificationDefault: false,
+    emailVerification: "optional", emailVerificationDefault: false, locationCapture: "optional",
     consentText: "I agree to use electronic records and signatures, and I confirm I am the person named above.",
   },
-  access: { registration: "open", allowedDomains: [] },
+  access: { registration: "open", allowedDomains: [], twoFactor: "optional" },
   branding: { orgName: "SyncSign", supportEmail: "", emailFooter: "Sent securely with SyncSign. Do not forward this email — the link is personal to you.", emailAccent: "#0284c7" },
 };
 
@@ -101,6 +133,10 @@ function merge(stored: Partial<AppSettings> | null): AppSettings {
   const s = stored ?? {};
   return {
     email: { ...DEFAULT_SETTINGS.email, ...(s.email ?? {}) },
+    whatsapp: {
+      ...DEFAULT_SETTINGS.whatsapp, ...(s.whatsapp ?? {}),
+      messages: Object.fromEntries(WA_KINDS.map((k) => [k, { ...DEFAULT_SETTINGS.whatsapp.messages[k], ...(s.whatsapp?.messages?.[k] ?? {}) }])) as Record<WaKind, WhatsAppMessage>,
+    },
     notifications: { ...DEFAULT_SETTINGS.notifications, ...(s.notifications ?? {}) },
     signing: { ...DEFAULT_SETTINGS.signing, ...(s.signing ?? {}) },
     access: { ...DEFAULT_SETTINGS.access, ...(s.access ?? {}) },
@@ -134,7 +170,13 @@ export async function saveSettings(patch: Partial<AppSettings>, by: string) {
 /** What the browser is allowed to see (no secrets). */
 export function publicSettings(s: AppSettings) {
   const { passEnc, ...email } = s.email;
-  return { ...s, email: { ...email, hasPassword: Boolean(passEnc), passwordUnreadable: Boolean(passEnc) && !decryptSecret(passEnc) } };
+  const { apiKeyEnc, ...whatsapp } = s.whatsapp;
+  const key = decryptSecret(apiKeyEnc);
+  return {
+    ...s,
+    email: { ...email, hasPassword: Boolean(passEnc), passwordUnreadable: Boolean(passEnc) && !decryptSecret(passEnc) },
+    whatsapp: { ...whatsapp, hasApiKey: Boolean(apiKeyEnc), apiKeyUnreadable: Boolean(apiKeyEnc) && !key, apiKeyHint: key ? `${key.slice(0, 5)}…${key.slice(-4)}` : null },
+  };
 }
 
 /** Effective SMTP config: admin portal settings first, then .env as a fallback. */

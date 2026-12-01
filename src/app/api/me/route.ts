@@ -5,13 +5,16 @@ import { HttpError, requireUser, route, setSessionCookie } from "@/lib/auth";
 import type { User } from "@/lib/types";
 import { isAdmin } from "@/lib/admin";
 import { verificationPolicyFor } from "@/lib/verification";
+import { twoFactorStatus } from "@/lib/two-factor";
+import { whatsappReady } from "@/lib/whatsapp";
 
 export const GET = route(async () => {
   const me = await requireUser();
   const db = await getDb();
   const u = await db.collection<User>("users").findOne({ _id: me.oid }, { projection: { passwordHash: 0 } });
   if (!u) throw new HttpError(401, "Account not found");
-  return NextResponse.json({ user: { ...u, _id: u._id.toString(), isAdmin: await isAdmin(me.uid, me.email), emailVerification: await verificationPolicyFor(me.oid) } });
+  const { twoFactor, ...rest } = u; // never send secrets or recovery hashes to the browser
+  return NextResponse.json({ user: { ...rest, _id: u._id.toString(), isAdmin: await isAdmin(me.uid, me.email), emailVerification: await verificationPolicyFor(me.oid), twoFactor: await twoFactorStatus({ _id: u._id, email: u.email, twoFactor }), whatsapp: await whatsappReady("invite") } });
 });
 
 const img = z.string().startsWith("data:image/").max(600_000).nullable().optional();

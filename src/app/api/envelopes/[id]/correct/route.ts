@@ -5,12 +5,16 @@ import { loadOwned, type Ctx } from "@/lib/owned";
 import { logAudit } from "@/lib/audit";
 import { dispatch, isDone } from "@/lib/envelope";
 import { token } from "@/lib/utils";
+import { getSettings } from "@/lib/settings";
+import { normalizePhone } from "@/lib/phone";
 
 /** Correct a sent envelope: fix a recipient's name/email (re-issues their link) or extend expiry. */
 const schema = z.object({
   recipientId: z.string().optional(),
   name: z.string().trim().min(1).max(100).optional(),
   email: z.string().trim().toLowerCase().email().optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  notify: z.enum(["email", "whatsapp", "both"]).optional(),
   expiresAt: z.string().datetime().nullable().optional(),
 });
 
@@ -31,6 +35,18 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
       r.email = d.email; r.token = token(); r.emailVerifiedAt = null;
       if (r.status !== "pending") { r.status = "pending"; r.viewedAt = null; }
     }
+    if (d.phone !== undefined) {
+      const { whatsapp } = await getSettings();
+      const phone = d.phone ? normalizePhone(d.phone, whatsapp.countryCode) : null;
+      if (d.phone && !phone) throw new HttpError(400, "Check the WhatsApp number — include the country code, e.g. +260 977 123 456");
+      if ((phone ?? null) !== (r.phone ?? null)) {
+        changes.push(`WhatsApp ${r.phone ? `+${r.phone}` : "none"} → ${phone ? `+${phone}` : "none"}`);
+        r.phone = phone;
+        // Resend the link to the new number if it's their turn
+        if (phone && r.status !== "pending" && !d.email) { r.status = "pending"; }
+      }
+    }
+    if (d.notify && d.notify !== r.notify) { changes.push(`notify by ${d.notify}`); r.notify = r.phone ? d.notify : "email"; }
   }
   if (d.expiresAt !== undefined) {
     env.expiresAt = d.expiresAt ? new Date(d.expiresAt) : null;

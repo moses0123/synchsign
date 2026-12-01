@@ -1,6 +1,6 @@
 import "server-only";
 import { envelopes, expireIfNeeded, signLink } from "./envelope";
-import { mails } from "./mail";
+import { deliverReminder } from "./deliver";
 import { logAudit } from "./audit";
 import { getDb } from "./db";
 
@@ -19,9 +19,9 @@ export async function runReminders(trigger: "cron" | "admin") {
       if (r.status !== "sent" && r.status !== "viewed") continue;
       const last = new Date(r.lastReminderAt ?? r.sentAt ?? env.sentAt ?? env.createdAt).getTime();
       if (now - last >= env.reminderDays * 86400_000) {
-        await mails.reminder(r.email, r.name, env.ownerName, env.title, signLink(r));
-        await logAudit(env._id, "reminded", { actor: "SyncSign", email: r.email, details: "Automatic reminder" });
-        r.lastReminderAt = new Date(); changed = true; reminded++;
+        const d = await deliverReminder(env, r, signLink(r), "Automatic reminder");
+        await logAudit(env._id, "reminded", { actor: "SyncSign", email: r.email, details: d.summary });
+        r.lastReminderAt = new Date(); changed = true; if (d.any) reminded++;
       }
     }
     if (changed) await col.updateOne({ _id: env._id }, { $set: { recipients: env.recipients } });

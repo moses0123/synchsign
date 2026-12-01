@@ -13,7 +13,7 @@ export const GET = route(async (req: Request) => {
   const q = new URL(req.url).searchParams.get("q")?.trim();
   const db = await getDb();
   const filter = q ? { $or: [{ name: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } }, { email: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } }] } : {};
-  const users = await db.collection<User>("users").find(filter, { projection: { passwordHash: 0, signature: 0, initials: 0 } }).sort({ createdAt: 1 }).limit(500).toArray();
+  const users = await db.collection<User>("users").find(filter, { projection: { passwordHash: 0, signature: 0, initials: 0, "twoFactor.secretEnc": 0, "twoFactor.recovery": 0, "twoFactor.pendingEnc": 0 } }).sort({ createdAt: 1 }).limit(500).toArray();
   const counts = await db.collection("envelopes").aggregate<{ _id: unknown; n: number; done: number }>([
     { $group: { _id: "$ownerId", n: { $sum: 1 }, done: { $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] } } } },
   ]).toArray();
@@ -24,6 +24,7 @@ export const GET = route(async (req: Request) => {
       _id: u._id.toString(), name: u.name, email: u.email, company: u.company ?? "", role: admins.includes(u.email) ? "admin" : u.role ?? "user",
       envAdmin: admins.includes(u.email), disabled: Boolean(u.disabled), createdAt: u.createdAt, lastLoginAt: u.lastLoginAt ?? null,
       emailVerification: u.emailVerification ?? "inherit",
+      twoFactor: Boolean(u.twoFactor?.enabled),
       envelopes: map.get(u._id.toString())?.n ?? 0, completed: map.get(u._id.toString())?.done ?? 0,
     })),
   });

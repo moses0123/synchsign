@@ -51,11 +51,20 @@ export function Field({ label, hint, children, className }: { label: string; hin
   );
 }
 
+export type WaParam = "recipientName" | "recipientFirstName" | "senderName" | "orgName" | "title" | "action" | "link" | "code" | "minutes" | "blank";
+export type WaKind = "invite" | "reminder" | "completed" | "verification";
+export interface WaMessage { enabled: boolean; campaignId: string; params: WaParam[]; templateText: string }
+
 export interface AdminSettings {
+  whatsapp: {
+    enabled: boolean; endpoint: string; source: string; countryCode: string; numberFormat: "intl" | "plus";
+    hasApiKey: boolean; apiKeyUnreadable: boolean; apiKeyHint: string | null;
+    messages: Record<WaKind, WaMessage>;
+  };
   email: { enabled: boolean; host: string; port: number; security: "ssl" | "starttls" | "none"; user: string; hasPassword: boolean; passwordUnreadable?: boolean; fromName: string; fromEmail: string; replyTo: string; provider: string };
-  notifications: { invite: boolean; reminder: boolean; signerDone: boolean; completed: boolean; declined: boolean; voided: boolean };
-  signing: { defaultReminderDays: number | null; defaultExpiryDays: number | null; maxUploadMB: number; allowDecline: boolean; consentText: string; emailVerification: "off" | "optional" | "required"; emailVerificationDefault: boolean };
-  access: { registration: "open" | "domains" | "closed"; allowedDomains: string[] };
+  notifications: { invite: boolean; reminder: boolean; signerDone: boolean; completed: boolean; declined: boolean; voided: boolean; riskAlert: boolean };
+  signing: { defaultReminderDays: number | null; defaultExpiryDays: number | null; maxUploadMB: number; allowDecline: boolean; consentText: string; emailVerification: "off" | "optional" | "required"; emailVerificationDefault: boolean; locationCapture: "off" | "optional" | "required" };
+  access: { registration: "open" | "domains" | "closed"; allowedDomains: string[]; twoFactor: "optional" | "admins" | "everyone" };
   branding: { orgName: string; supportEmail: string; emailFooter: string; emailAccent: string };
   updatedAt?: string; updatedBy?: string;
 }

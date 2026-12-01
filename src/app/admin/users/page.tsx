@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Copy, KeyRound, Search, UserPlus } from "lucide-react";
+import { Copy, KeyRound, Search, ShieldCheck, ShieldOff, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Button, Modal, Skeleton, api } from "@/components/ui";
 import { Field, PageHeader, Toggle } from "@/components/admin/kit";
 import { cn, fmtDate, timeAgo } from "@/lib/utils";
 
 type VMode = "inherit" | "off" | "optional" | "required";
-interface U { emailVerification: VMode; _id: string; name: string; email: string; company: string; role: "admin" | "user"; envAdmin: boolean; disabled: boolean; createdAt: string; lastLoginAt: string | null; envelopes: number; completed: number }
+interface U { emailVerification: VMode; _id: string; name: string; email: string; company: string; role: "admin" | "user"; envAdmin: boolean; disabled: boolean; createdAt: string; lastLoginAt: string | null; envelopes: number; completed: number; twoFactor: boolean }
 
 export default function UsersAdmin() {
   const [q, setQ] = useState("");
@@ -21,6 +21,10 @@ export default function UsersAdmin() {
 
   async function patch(u: U, p: Partial<Pick<U, "role" | "disabled" | "emailVerification">>, msg: string) {
     try { await api(`/api/admin/users/${u._id}`, { method: "PATCH", json: p }); toast.success(msg); load(); } catch (e) { toast.error((e as Error).message); }
+  }
+  async function reset2fa(u: U) {
+    if (!confirm(`Turn off two-factor sign-in for ${u.name}? Do this only if they've lost their phone and recovery codes. They can sign in with just their password and set it up again.`)) return;
+    try { await api(`/api/admin/users/${u._id}`, { method: "PATCH", json: { resetTwoFactor: true } }); toast.success(`Two-factor sign-in reset for ${u.name}`); load(); } catch (e) { toast.error((e as Error).message); }
   }
   async function reset(u: U) {
     if (!confirm(`Reset the password for ${u.name}? Their current password stops working immediately.`)) return;
@@ -48,7 +52,7 @@ export default function UsersAdmin() {
               <div className="flex min-w-0 items-center gap-3">
                 <Avatar name={u.name} size={34} />
                 <div className="min-w-0">
-                  <p className="flex items-center gap-2 truncate text-sm font-semibold">{u.name}{self && <span className="rounded bg-surface-2 px-1.5 text-[10px] font-medium text-muted">You</span>}{u.disabled && <span className="rounded bg-rose-500/10 px-1.5 text-[10px] font-semibold text-rose-600">Suspended</span>}</p>
+                  <p className="flex items-center gap-2 truncate text-sm font-semibold">{u.name}{self && <span className="rounded bg-surface-2 px-1.5 text-[10px] font-medium text-muted">You</span>}{u.disabled && <span className="rounded bg-rose-500/10 px-1.5 text-[10px] font-semibold text-rose-600">Suspended</span>}{u.twoFactor && <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/10 px-1.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300" title="Two-factor sign-in is on"><ShieldCheck className="h-3 w-3" />2FA</span>}</p>
                   <p className="truncate text-xs text-muted">{u.email} · joined {fmtDate(u.createdAt)}</p>
                 </div>
               </div>
@@ -68,6 +72,7 @@ export default function UsersAdmin() {
               <span className="text-sm text-muted"><span className="md:hidden">Last sign-in: </span>{u.lastLoginAt ? timeAgo(u.lastLoginAt) : "—"}</span>
               <div className="flex gap-1 md:justify-end">
                 <Button size="sm" variant="ghost" onClick={() => reset(u)} title="Reset password"><KeyRound className="h-4 w-4" /><span className="md:hidden">Reset password</span></Button>
+                {u.twoFactor && !self && <Button size="sm" variant="ghost" onClick={() => reset2fa(u)} title="Reset two-factor sign-in"><ShieldOff className="h-4 w-4" /><span className="md:hidden">Reset 2FA</span></Button>}
                 {!self && <Button size="sm" variant="ghost" className={u.disabled ? "" : "!text-rose-600"} onClick={() => patch(u, { disabled: !u.disabled }, u.disabled ? `${u.name} reactivated` : `${u.name} suspended`)}>{u.disabled ? "Reactivate" : "Suspend"}</Button>}
               </div>
             </div>

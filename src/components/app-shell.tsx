@@ -28,7 +28,7 @@ const CREATE = [
   { href: "/app/templates?tab=envelopes", icon: LayoutTemplate, t: "Use an envelope template", d: "Reuse saved recipients and fields" },
 ];
 
-export function AppShell({ user, children, isAdmin = false }: { user: { name: string; email: string }; children: React.ReactNode; isAdmin?: boolean }) {
+export function AppShell({ user, children, isAdmin = false, needs2fa = false }: { user: { name: string; email: string }; children: React.ReactNode; isAdmin?: boolean; needs2fa?: boolean }) {
   const path = usePathname();
   const router = useRouter();
   const [createOpen, setCreateOpen] = useState(false);
@@ -84,7 +84,18 @@ export function AppShell({ user, children, isAdmin = false }: { user: { name: st
         </header>
       )}
 
-      <main className={cn(!focusMode && "lg:pl-60", !focusMode && "pb-24 lg:pb-10")}>{children}</main>
+      <main className={cn(!focusMode && "lg:pl-60", !focusMode && "pb-24 lg:pb-10")}>
+        {needs2fa && !path.startsWith("/app/settings") && (
+          <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm sm:px-6">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1">
+              <ShieldHalf className="h-4 w-4 shrink-0 text-amber-600" />
+              <span className="flex-1">Your administrator requires two-factor sign-in. You can&apos;t send documents until it&apos;s set up.</span>
+              <Link href="/app/settings?security=1" className="font-semibold text-amber-800 underline-offset-2 hover:underline dark:text-amber-300">Set it up now</Link>
+            </div>
+          </div>
+        )}
+        {children}
+      </main>
 
       {!focusMode && (
         <nav className="glass safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line lg:hidden">

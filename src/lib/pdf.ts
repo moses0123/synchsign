@@ -1,8 +1,9 @@
 import "server-only";
-import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage, PDFArray, PDFDict, PDFName, PDFRawStream, PDFRef, PDFString, PDFHexString, decodePDFRawStream, type PDFObject } from "pdf-lib";
 import QRCode from "qrcode";
 import { createHash } from "node:crypto";
 import type { Envelope, Field } from "./types";
+import { evidenceSummary } from "./evidence";
 
 export const sha256 = (b: Uint8Array | Buffer) => createHash("sha256").update(b).digest("hex");
 
@@ -27,6 +28,27 @@ function fitText(font: PDFFont, text: string, maxW: number, maxSize: number) {
   let size = maxSize;
   while (size > 5 && font.widthOfTextAtSize(text, size) > maxW) size -= 0.5;
   return size;
+}
+
+/** pdf-lib keeps the document Info dictionary private; we need it for the hidden envelope marker. */
+const infoDict = (doc: PDFDocument) => (doc as unknown as { getInfoDict(): PDFDict }).getInfoDict();
+
+/** Break text into lines that fit maxW (word-wise, hard-breaking very long tokens). */
+function wrap(font: PDFFont, s: string, size: number, maxW: number) {
+  const out: string[] = [];
+  let line = "";
+  for (const word of safe(font, s).split(/\s+/)) {
+    let w = word;
+    while (font.widthOfTextAtSize(w, size) > maxW) { // a single token wider than the line
+      let i = w.length; while (i > 1 && font.widthOfTextAtSize(w.slice(0, i), size) > maxW) i--;
+      if (line) { out.push(line); line = ""; }
+      out.push(w.slice(0, i)); w = w.slice(i);
+    }
+    const next = line ? `${line} ${w}` : w;
+    if (font.widthOfTextAtSize(next, size) > maxW && line) { out.push(line); line = w; } else line = next;
+  }
+  if (line) out.push(line);
+  return out.length ? out : [""];
 }
 
 function hexToRgb(hex: string) {
@@ -77,10 +99,15 @@ export async function buildSignedPdf(env: Envelope, original: Buffer, appUrl: st
     const p = pages[f.page];
     if (p) await stampField(doc, p, f, font);
   }
-  for (const p of pages) {
+  // Visible watermark on every page: envelope ID, page number and where to verify
+  pages.forEach((p, i) => {
     const { height } = p.getSize();
-    p.drawText(`SyncSign Envelope ID: ${envId}  ·  Verify: ${appUrl}/verify/${envId}`, { x: 14, y: height - 12, size: 6.5, font, color: rgb(0.35, 0.45, 0.55) });
-  }
+    p.drawText(`SyncSign Envelope ID: ${envId}  ·  Page ${i + 1} of ${pages.length}  ·  Verify: ${appUrl}/verify/${envId}`, { x: 14, y: height - 12, size: 6.5, font, color: rgb(0.35, 0.45, 0.55) });
+  });
+  // Invisible watermark: the envelope ID travels in the file's metadata
+  doc.setSubject(`SyncSign envelope ${envId}`);
+  doc.setKeywords(["SyncSign", `envelope:${envId}`]);
+  infoDict(doc).set(PDFName.of("SyncSignEnvelope"), PDFString.of(envId));
   doc.setTitle(env.title);
   doc.setProducer("SyncSign");
   doc.setCreator("SyncSign");
@@ -137,16 +164,22 @@ export async function buildCertificatePdf(env: Envelope, audit: AuditRow[], appU
   ensure(40);
   text("Recipients", { f: bold, size: 12 }); y -= 18;
   for (const r of env.recipients) {
-    ensure(52);
-    page.drawRectangle({ x: M, y: y - 34, width: A4.w - M * 2, height: 44, color: rgb(0.94, 0.976, 1), borderColor: rgb(0.73, 0.9, 0.99), borderWidth: 0.6 });
-    page.drawRectangle({ x: M, y: y - 34, width: 3, height: 44, color: hexToRgb(r.color) });
+    const ev = r.evidence ? evidenceSummary(r.evidence) : null;
+    const lines = [
+      `Sent: ${r.sentAt ? new Date(r.sentAt).toUTCString() : "—"}    Viewed: ${r.viewedAt ? new Date(r.viewedAt).toUTCString() : "—"}`,
+      `Completed: ${r.completedAt ? new Date(r.completedAt).toUTCString() : "—"}    IP: ${r.ip ?? "—"}    Identity: ${[r.verifyEmail ? (r.emailVerifiedAt ? `email code verified ${new Date(r.emailVerifiedAt).toUTCString()}` : "email code") : "", r.accessCode ? "access code" : ""].filter(Boolean).join(" + ") || "signing link only"}`,
+      ...(ev ? [`Location: ${ev.location}`, `Connection: ${ev.ipLocation}    Device: ${ev.device}`, `Device fingerprint: ${r.evidence!.device.fingerprint}${r.evidence!.device.deviceId ? `    Device ID: ${r.evidence!.device.deviceId}` : ""}`, `Risk assessment: ${ev.risk}`] : []),
+    ];
+    const wrapped = lines.flatMap((l) => wrap(font, l, 7.5, A4.w - M * 2 - 24));
+    const boxH = 22 + wrapped.length * 11;
+    ensure(boxH + 10);
+    page.drawRectangle({ x: M, y: y - boxH + 10, width: A4.w - M * 2, height: boxH, color: rgb(0.94, 0.976, 1), borderColor: rgb(0.73, 0.9, 0.99), borderWidth: 0.6 });
+    page.drawRectangle({ x: M, y: y - boxH + 10, width: 3, height: boxH, color: hexToRgb(r.color) });
     text(`${r.name}  <${r.email}>`, { x: M + 12, f: bold, size: 9.5, maxW: 330 });
     text(r.role.toUpperCase() + " · " + r.status.toUpperCase(), { x: A4.w - M - 150, size: 8, c: sky, f: bold });
     y -= 14;
-    text(`Sent: ${r.sentAt ? new Date(r.sentAt).toUTCString() : "—"}    Viewed: ${r.viewedAt ? new Date(r.viewedAt).toUTCString() : "—"}`, { x: M + 12, size: 7.5, c: mut });
-    y -= 11;
-    text(`Completed: ${r.completedAt ? new Date(r.completedAt).toUTCString() : "—"}    IP: ${r.ip ?? "—"}    Identity: ${[r.verifyEmail ? (r.emailVerifiedAt ? `email code verified ${new Date(r.emailVerifiedAt).toUTCString()}` : "email code") : "", r.accessCode ? "access code" : ""].filter(Boolean).join(" + ") || "signing link only"}`, { x: M + 12, size: 7.5, c: mut });
-    y -= 30;
+    for (const l of wrapped) { text(l, { x: M + 12, size: 7.5, c: mut }); y -= 11; }
+    y -= 19;
   }
 
   ensure(40);
@@ -169,4 +202,49 @@ export async function buildCertificatePdf(env: Envelope, audit: AuditRow[], appU
   doc.setCreator("SyncSign");
   const bytes = await doc.save();
   return Buffer.from(bytes);
+}
+
+/* ───────────── Per-page fingerprints ─────────────
+ * A SHA-256 of what each page actually draws: its decoded content streams plus the images/forms it uses.
+ * Re-saving a PDF without changing it keeps these stable, so after an edit we can say which pages differ. */
+
+function streamBytes(obj: PDFObject | undefined, doc: PDFDocument): Uint8Array[] {
+  const o = obj instanceof PDFRef ? doc.context.lookup(obj) : obj;
+  if (o instanceof PDFArray) return o.asArray().flatMap((x) => streamBytes(x, doc));
+  if (o instanceof PDFRawStream) {
+    try { return [decodePDFRawStream(o).decode()]; } catch { return [o.getContents()]; }
+  }
+  if (o && "getContents" in (o as object)) { try { return [(o as unknown as { getContents(): Uint8Array }).getContents()]; } catch { /* ignore */ } }
+  return [];
+}
+
+export async function pageFingerprints(buf: Buffer | Uint8Array): Promise<string[]> {
+  const doc = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false });
+  return doc.getPages().map((page) => {
+    const h = createHash("sha256");
+    for (const b of streamBytes(page.node.get(PDFName.of("Contents")), doc)) h.update(b);
+    const res = page.node.Resources();
+    const xo = res?.lookupMaybe(PDFName.of("XObject"), PDFDict);
+    if (xo) {
+      for (const [name, ref] of xo.entries()) {
+        h.update(name.asString());
+        for (const b of streamBytes(ref, doc)) h.update(b);
+      }
+    }
+    const { width, height } = page.getSize();
+    h.update(`${Math.round(width)}x${Math.round(height)}r${page.getRotation().angle}`);
+    return h.digest("hex");
+  });
+}
+
+/** Envelope ID embedded by SyncSign in a PDF's metadata (if any). */
+export async function embeddedEnvelopeId(buf: Buffer | Uint8Array): Promise<string | null> {
+  try {
+    const doc = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false });
+    const v = infoDict(doc).lookup(PDFName.of("SyncSignEnvelope"));
+    const id = v instanceof PDFString || v instanceof PDFHexString ? v.decodeText() : null;
+    if (id && /^[a-f0-9]{24}$/.test(id)) return id;
+    const kw = doc.getKeywords() ?? "";
+    return kw.match(/envelope:([a-f0-9]{24})/)?.[1] ?? null;
+  } catch { return null; }
 }

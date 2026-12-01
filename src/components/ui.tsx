@@ -160,7 +160,7 @@ export async function api<T = unknown>(url: string, init?: RequestInit & { json?
     body: json !== undefined ? JSON.stringify(json) : rest.body,
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && url.startsWith("/api/admin") && !url.startsWith("/api/admin/auth/login") && typeof window !== "undefined") {
+  if (res.status === 401 && url.startsWith("/api/admin") && !url.startsWith("/api/admin/auth/") && typeof window !== "undefined") {
     window.location.href = `/api/admin/auth/logout?next=${encodeURIComponent(`/admin/login?expired=1&next=${window.location.pathname}`)}`;
   }
   if (!res.ok) throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);

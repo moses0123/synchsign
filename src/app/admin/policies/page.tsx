@@ -1,16 +1,17 @@
 "use client";
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 import { Button, Skeleton } from "@/components/ui";
 import { Field, PageHeader, Section, Toggle, useAdminSettings, type AdminSettings } from "@/components/admin/kit";
 import { cn } from "@/lib/utils";
 
 export default function Policies() {
   const { settings, save, saving } = useAdminSettings();
+  const [riskAlert, setRiskAlert] = useState(true);
   const [sg, setSg] = useState<AdminSettings["signing"] | null>(null);
   const [ac, setAc] = useState<AdminSettings["access"] | null>(null);
   const [domain, setDomain] = useState("");
-  useEffect(() => { if (settings) { setSg(settings.signing); setAc(settings.access); } }, [settings]);
+  useEffect(() => { if (settings) { setSg(settings.signing); setAc(settings.access); setRiskAlert(settings.notifications.riskAlert); } }, [settings]);
   if (!sg || !ac) return <><PageHeader title="Signing & access" /><Skeleton className="h-96" /></>;
 
   const addDomain = () => {
@@ -62,8 +63,36 @@ export default function Policies() {
         <p className="text-xs text-muted">Needs email delivery to be set up. You can give individual users a different setting in <a href="/admin/users" className="font-medium text-sky-700 dark:text-sky-400">Users</a>.</p>
       </Section>
 
+      <Section title="Signing evidence" body="Every signature records the signer's IP address, device and browser, and gets a risk score. You can also capture where they were, using the GPS location from their phone or computer."
+        footer={<Button onClick={() => save({ signing: { locationCapture: sg.locationCapture }, notifications: { riskAlert } }, "Evidence settings saved")} loading={saving}>Save evidence settings</Button>}>
+        <span className="label">Location at the moment of signing</span>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {([["off", "Don't ask", "Only IP-based location is recorded"], ["optional", "Ask", "Signers can decline — it's noted and adds to the risk score"], ["required", "Required", "Signers can't finish without sharing their location"]] as const).map(([v, t, d]) => (
+            <button key={v} type="button" onClick={() => setSg({ ...sg, locationCapture: v })}
+              className={cn("rounded-lg border p-3 text-left transition-colors", sg.locationCapture === v ? "border-sky-500 bg-sky-500/5 ring-1 ring-sky-500" : "border-line hover:border-sky-300")}>
+              <p className="text-sm font-semibold">{t}</p><p className="text-xs text-muted">{d}</p>
+            </button>
+          ))}
+        </div>
+        {sg.locationCapture === "required" && <p className="flex items-start gap-2 text-xs text-muted"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />Some signers block location in their browser or use desktops without it. They&apos;ll see instructions, but may need help to finish.</p>}
+        <Toggle checked={riskAlert} onChange={setRiskAlert} label="Email the sender about high-risk signatures" description="For example: signed through a VPN, on the same device as another signer, or GPS and internet location in different countries." />
+      </Section>
+
+      <Section title="Two-factor sign-in" body="Ask for a code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password…) after the password. Users turn it on in Settings → Security."
+        footer={<Button onClick={() => save({ access: { twoFactor: ac.twoFactor } }, "Two-factor policy saved")} loading={saving}>Save two-factor policy</Button>}>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {([["optional", "Optional", "Each user decides for themselves"], ["admins", "Required for admins", "Admins can't open this portal without it"], ["everyone", "Required for everyone", "Users must set it up before sending documents"]] as const).map(([v, t, d]) => (
+            <button key={v} type="button" onClick={() => setAc({ ...ac, twoFactor: v })}
+              className={cn("rounded-lg border p-3 text-left transition-colors", ac.twoFactor === v ? "border-sky-500 bg-sky-500/5 ring-1 ring-sky-500" : "border-line hover:border-sky-300")}>
+              <p className="text-sm font-semibold">{t}</p><p className="text-xs text-muted">{d}</p>
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-muted">Turn it on for your own account first. If someone loses their phone and recovery codes, reset their two-factor sign-in from <a href="/admin/users" className="font-medium text-sky-700 dark:text-sky-400">Users</a>.</p>
+      </Section>
+
       <Section title="Who can create an account" body="Signers never need an account — this only controls who can send documents."
-        footer={<Button onClick={() => save({ access: ac }, "Access settings saved")} loading={saving}>Save access settings</Button>}>
+        footer={<Button onClick={() => save({ access: { registration: ac.registration, allowedDomains: ac.allowedDomains } }, "Access settings saved")} loading={saving}>Save access settings</Button>}>
         <div className="grid gap-2 sm:grid-cols-3">
           {([["open", "Anyone", "Public sign-up is open"], ["domains", "Approved domains", "Only emails at your company domains"], ["closed", "Invite only", "Admins create accounts in Users"]] as const).map(([v, t, d]) => (
             <button key={v} type="button" onClick={() => setAc({ ...ac, registration: v })}

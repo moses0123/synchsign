@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { HttpError, clientIp, route } from "@/lib/auth";
-import { isAdmin } from "@/lib/admin";
+import { isAdmin, startAdminSession } from "@/lib/admin";
 import { getDb } from "@/lib/db";
-import { ADMIN_COOKIE, ADMIN_SESSION_HOURS, signAdminSession } from "@/lib/session";
+import { signTicket } from "@/lib/session";
 import { checkLock, clearFailures, recordFailure } from "@/lib/rate-limit";
+import { twoFactorRequired } from "@/lib/two-factor";
 import type { User } from "@/lib/types";
 
 export const POST = route(async (req: Request) => {
@@ -26,12 +27,11 @@ export const POST = route(async (req: Request) => {
     throw new HttpError(401, left > 0 ? "Incorrect email or password, or this account isn't an administrator." : "Too many attempts. Try again in 15 minutes.");
   }
   clearFailures(key);
-  await db.collection("users").updateOne({ _id: user!._id }, { $set: { lastAdminLoginAt: new Date() } });
-  await db.collection("admin_audit").insertOne({ action: "login", email, ip, ua: req.headers.get("user-agent"), at: new Date() });
 
-  const res = NextResponse.json({ ok: true });
-  res.cookies.set(ADMIN_COOKIE, await signAdminSession({ uid: user!._id.toString(), email: user!.email, name: user!.name }), {
-    httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/", maxAge: ADMIN_SESSION_HOURS * 3600,
-  });
-  return res;
+  if (user!.twoFactor?.enabled) return NextResponse.json({ twoFactor: true, ticket: await signTicket(user!._id.toString(), "2fa-admin") });
+  if (await twoFactorRequired(user!)) {
+    await db.collection("admin_audit").insertOne({ action: "login_failed", email, ip, at: new Date(), reason: "2fa_not_set_up" });
+    throw new HttpError(403, "Two-factor sign-in is required for administrators. Sign in to SyncSign, open Settings → Security, turn on two-factor sign-in, then come back here.");
+  }
+  return startAdminSession(user!, ip, req.headers.get("user-agent"), "password");
 });

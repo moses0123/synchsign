@@ -2,13 +2,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, CheckCircle2, Clock, Eye, PenLine, XCircle } from "lucide-react";
+import { Bell, CheckCircle2, Clock, Eye, PenLine, ShieldAlert, XCircle } from "lucide-react";
 import { api } from "./ui";
 import { cn, timeAgo } from "@/lib/utils";
 
 interface Note { id: string; envelopeId: string; title: string; kind: string; actor: string; at: string; read: boolean }
-const ICON: Record<string, typeof Bell> = { viewed: Eye, signed: PenLine, approved: CheckCircle2, declined: XCircle, completed: CheckCircle2, expired: Clock };
-const VERB: Record<string, string> = { viewed: "opened", signed: "signed", approved: "approved", declined: "declined", completed: "completed", expired: "expired" };
+const ICON: Record<string, typeof Bell> = { viewed: Eye, signed: PenLine, approved: CheckCircle2, declined: XCircle, completed: CheckCircle2, expired: Clock, risk: ShieldAlert };
+const VERB: Record<string, string> = { viewed: "opened", signed: "signed", approved: "approved", declined: "declined", completed: "completed", expired: "expired", risk: "signed with a high risk score —" };
 
 export function NotificationBell({ align = "right" }: { align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);
@@ -45,7 +45,7 @@ export function NotificationBell({ align = "right" }: { align?: "left" | "right"
                   return (
                     <Link key={n.id} href={`/app/envelopes/${n.envelopeId}`} onClick={() => setOpen(false)}
                       className={cn("flex gap-3 border-b border-line px-4 py-3 text-sm last:border-0 hover:bg-surface-2", !n.read && "bg-sky-500/[.04]")}>
-                      <I className={cn("mt-0.5 h-4 w-4 shrink-0", n.kind === "declined" ? "text-rose-500" : n.kind === "completed" || n.kind === "signed" || n.kind === "approved" ? "text-emerald-600" : "text-muted")} />
+                      <I className={cn("mt-0.5 h-4 w-4 shrink-0", n.kind === "declined" ? "text-rose-500" : n.kind === "risk" ? "text-amber-600" : n.kind === "completed" || n.kind === "signed" || n.kind === "approved" ? "text-emerald-600" : "text-muted")} />
                       <span className="min-w-0 flex-1">
                         <span className="block"><span className="font-semibold">{n.actor}</span> {VERB[n.kind] ?? n.kind} <span className="font-medium">“{n.title}”</span></span>
                         <span className="text-xs text-muted">{timeAgo(n.at)}</span>

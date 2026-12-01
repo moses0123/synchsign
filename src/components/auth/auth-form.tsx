@@ -7,6 +7,7 @@ import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { toast } from "sonner";
 import { Button, api } from "@/components/ui";
 import { Logo } from "@/components/logo";
+import { TwoFactorStep } from "./two-factor-step";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
@@ -14,15 +15,22 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const [form, setForm] = useState({ name: "", email: params.get("email") ?? "", password: "" });
+  const [ticket, setTicket] = useState<string | null>(null);
+
+  function go(mustEnroll?: boolean) {
+    const next = params.get("next");
+    router.push(mustEnroll ? "/app/settings?security=1" : next && next.startsWith("/") ? next : "/app");
+    router.refresh();
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     try {
-      await api(`/api/auth/${mode}`, { method: "POST", json: form });
-      const next = params.get("next");
-      router.push(next && next.startsWith("/") ? next : "/app");
-      router.refresh();
+      const r = await api<{ twoFactor?: boolean; ticket?: string; mustEnroll?: boolean }>(`/api/auth/${mode}`, { method: "POST", json: form });
+      if (r.twoFactor && r.ticket) { setTicket(r.ticket); setLoading(false); return; }
+      if (r.mustEnroll) toast.info("Your administrator requires two-factor sign-in. Set it up to continue.");
+      go(r.mustEnroll);
     } catch (err) {
       toast.error((err as Error).message);
       setLoading(false);
@@ -38,6 +46,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     <div className="grid min-h-dvh lg:grid-cols-2">
       <div className="relative flex flex-col px-5 py-6 sm:px-10">
         <div className="flex items-center justify-between"><Logo /></div>
+        {ticket ? (
+          <div className="mx-auto my-auto w-full max-w-sm py-10">
+            <TwoFactorStep endpoint="/api/auth/2fa" ticket={ticket} onBack={() => { setTicket(null); setForm((f) => ({ ...f, password: "" })); }}
+              onDone={(r) => { if (r.usedRecovery) toast.warning(`Recovery code used — ${r.recoveryLeft ?? 0} left. Create new ones in Settings → Security.`); go(); }} />
+          </div>
+        ) : (
         <motion.form onSubmit={submit} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
           className="mx-auto my-auto w-full max-w-sm py-10">
           <h1 className="font-display text-3xl font-bold tracking-tight">{mode === "login" ? "Welcome back" : "Create your account"}</h1>
@@ -73,6 +87,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             {mode === "login" ? <>New to SyncSign? <Link href="/register" className="font-semibold text-sky-600">Create an account</Link></> : <>Already have an account? <Link href="/login" className="font-semibold text-sky-600">Sign in</Link></>}
           </p>
         </motion.form>
+        )}
       </div>
       <div className="relative hidden overflow-hidden bg-sky-700 lg:block">
         <div className="grid-bg absolute inset-0 opacity-20" />

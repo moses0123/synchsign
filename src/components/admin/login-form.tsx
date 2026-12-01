@@ -6,6 +6,7 @@ import { motion } from "framer-motion";
 import { Eye, EyeOff, Lock, Mail, ShieldHalf } from "lucide-react";
 import { Button, api } from "../ui";
 import { LogoMark } from "../logo";
+import { TwoFactorStep } from "../auth/two-factor-step";
 
 function Form({ defaultEmail }: { defaultEmail: string }) {
   const router = useRouter();
@@ -14,16 +15,21 @@ function Form({ defaultEmail }: { defaultEmail: string }) {
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [ticket, setTicket] = useState<string | null>(null);
+  const enter = () => {
+    const next = params.get("next");
+    router.replace(next && next.startsWith("/admin") && !next.startsWith("/admin/login") ? next : "/admin");
+    router.refresh();
+  };
   const [error, setError] = useState<string | null>(params.get("expired") ? "Your admin session ended. Please sign in again." : null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
-      await api("/api/admin/auth/login", { method: "POST", json: { email, password } });
-      const next = params.get("next");
-      router.replace(next && next.startsWith("/admin") && !next.startsWith("/admin/login") ? next : "/admin");
-      router.refresh();
+      const r = await api<{ twoFactor?: boolean; ticket?: string }>("/api/admin/auth/login", { method: "POST", json: { email, password } });
+      if (r.twoFactor && r.ticket) { setTicket(r.ticket); setBusy(false); return; }
+      enter();
     } catch (err) { setError((err as Error).message); setPassword(""); setBusy(false); }
   }
 
@@ -35,6 +41,11 @@ function Form({ defaultEmail }: { defaultEmail: string }) {
           <LogoMark className="h-9 w-9" />
           <div className="leading-tight"><p className="font-display text-base font-bold">SyncSign</p><p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Admin portal</p></div>
         </div>
+        {ticket ? (
+          <div className="card p-6 sm:p-7">
+            <TwoFactorStep endpoint="/api/admin/auth/2fa" ticket={ticket} onDone={enter} onBack={() => { setTicket(null); setPassword(""); }} />
+          </div>
+        ) : (
         <form onSubmit={submit} className="card p-6 sm:p-7">
           <div className="flex items-center gap-2"><ShieldHalf className="h-5 w-5 text-sky-600 dark:text-sky-400" /><h1 className="font-display text-lg font-semibold">Administrator sign in</h1></div>
           <p className="mt-1 text-sm text-muted">Use an account with the admin role. Admin sessions expire after 8 hours.</p>
@@ -53,6 +64,7 @@ function Form({ defaultEmail }: { defaultEmail: string }) {
           <Button type="submit" size="lg" className="mt-6 w-full" loading={busy}>Sign in to admin portal</Button>
           <p className="mt-4 text-center text-xs text-muted">Forgot your password? Another administrator can reset it from Users.</p>
         </form>
+        )}
         <p className="mt-5 text-center text-sm text-muted"><Link href="/app" className="font-medium text-sky-700 hover:underline dark:text-sky-400">Back to SyncSign</Link></p>
       </motion.div>
     </div>

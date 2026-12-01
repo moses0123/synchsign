@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { ChevronRight, KeyRound, LogOut, PenLine, Save, ShieldHalf, Smartphone } from "lucide-react";
@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Avatar, Button, Skeleton, api } from "@/components/ui";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SignatureModal } from "@/components/signature-pad";
+import { TwoFactorSettings } from "@/components/two-factor-settings";
 
 interface Me { name: string; email: string; company?: string; title?: string; signature?: string | null; initials?: string | null; isAdmin?: boolean }
 
@@ -58,6 +59,7 @@ export default function Settings() {
       </motion.section>
 
       <PasswordSection />
+      <Suspense><TwoFactorSettings /></Suspense>
 
       {me.isAdmin && (
         <Link href="/admin" className="card flex items-center gap-4 p-5 transition-colors hover:border-sky-300 sm:p-6">

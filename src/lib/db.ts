@@ -33,6 +33,10 @@ export async function getDb(): Promise<Db> {
       db.collection("notifications").createIndex({ ownerId: 1, at: -1 }),
       db.collection("envelopes").createIndex({ certificateHash: 1 }),
       db.collection("envelopes").createIndex({ legacyCompletedHash: 1 }),
+      db.collection("envelopes").createIndex({ completedPageHashes: 1 }),
+      db.collection("signer_devices").createIndex({ email: 1, deviceId: 1, fingerprint: 1 }),
+      db.collection("signer_devices").createIndex({ deviceId: 1, lastSeen: -1 }),
+      db.collection("whatsapp_log").createIndex({ at: -1 }),
     ]).then(() => undefined).catch((e) => { console.error("Index creation failed", e); });
   }
   await global._indexesReady;

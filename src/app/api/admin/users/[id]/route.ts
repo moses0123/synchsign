@@ -4,7 +4,7 @@ import { HttpError, forgetDisabled, route } from "@/lib/auth";
 import { requireAdmin } from "@/lib/admin";
 import { getDb, oid } from "@/lib/db";
 
-const schema = z.object({ emailVerification: z.enum(["inherit", "off", "optional", "required"]).optional(), role: z.enum(["admin", "user"]).optional(), disabled: z.boolean().optional(), name: z.string().trim().min(2).max(80).optional() });
+const schema = z.object({ emailVerification: z.enum(["inherit", "off", "optional", "required"]).optional(), role: z.enum(["admin", "user"]).optional(), disabled: z.boolean().optional(), name: z.string().trim().min(2).max(80).optional(), resetTwoFactor: z.literal(true).optional() });
 
 export const PATCH = route(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
   const me = await requireAdmin();
@@ -18,8 +18,13 @@ export const PATCH = route(async (req: Request, { params }: { params: Promise<{ 
     const admins = await db.collection("users").countDocuments({ role: "admin", _id: { $ne: _id } });
     if (!admins && !process.env.ADMIN_EMAILS) throw new HttpError(400, "There must be at least one admin");
   }
-  const res = await db.collection("users").updateOne({ _id }, { $set: p.data });
+  const { resetTwoFactor, ...fields } = p.data;
+  const res = await db.collection("users").updateOne({ _id }, { $set: { ...fields, ...(resetTwoFactor ? { twoFactor: null } : {}) } });
   if (!res.matchedCount) throw new HttpError(404, "User not found");
+  if (resetTwoFactor) {
+    const u = await db.collection("users").findOne({ _id }, { projection: { email: 1 } });
+    await db.collection("admin_audit").insertOne({ action: "2fa_reset", email: u?.email, by: me.email, at: new Date() });
+  }
   forgetDisabled(id);
   return NextResponse.json({ ok: true });
 });

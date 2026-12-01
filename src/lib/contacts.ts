@@ -11,12 +11,12 @@ export async function contacts() {
 }
 
 /** Remember everyone the user sends to, so they autocomplete next time. */
-export async function saveContacts(ownerId: ObjectId, people: { name: string; email: string }[]) {
+export async function saveContacts(ownerId: ObjectId, people: { name: string; email: string; phone?: string | null }[]) {
   const col = await contacts();
   const now = new Date();
   await Promise.all(people.filter((p) => p.email).map((p) => col.updateOne(
     { ownerId, email: p.email.toLowerCase() },
-    { $set: { name: p.name, lastUsedAt: now }, $inc: { uses: 1 }, $setOnInsert: { createdAt: now } },
+    { $set: { name: p.name, lastUsedAt: now, ...(p.phone ? { phone: `+${p.phone}` } : {}) }, $inc: { uses: 1 }, $setOnInsert: { createdAt: now } },
     { upsert: true },
   )));
 }

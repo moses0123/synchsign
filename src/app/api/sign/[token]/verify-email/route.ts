@@ -5,6 +5,8 @@ import { logAudit } from "@/lib/audit";
 import { mails } from "@/lib/mail";
 import { loadSigner, type TokenCtx } from "@/lib/signer";
 import { checkCode, issueCode, maskEmail, verifiedCookie } from "@/lib/verification";
+import { sendWhatsApp, whatsappReady } from "@/lib/whatsapp";
+import { maskPhone } from "@/lib/phone";
 
 export const runtime = "nodejs";
 
@@ -15,7 +17,7 @@ export const POST = route(async (req: Request, { params }: TokenCtx) => {
   if (!unlocked) throw new HttpError(403, "Enter your access code first");
   if (!needsEmail || emailVerified) return NextResponse.json({ ok: true, verified: true });
   if (env.status === "voided") throw new HttpError(410, "This envelope was voided by the sender");
-  const body = (await req.json().catch(() => ({}))) as { action?: string; code?: string };
+  const body = (await req.json().catch(() => ({}))) as { action?: string; code?: string; channel?: "email" | "whatsapp" };
   const ip = clientIp(req);
 
   if (body.action === "send") {
@@ -23,8 +25,15 @@ export const POST = route(async (req: Request, { params }: TokenCtx) => {
     if (!issued.ok) {
       throw new HttpError(429, issued.limited ? "Too many codes requested. Try again in an hour or ask the sender for help." : `Please wait ${issued.wait} seconds before requesting another code.`);
     }
+    if (body.channel === "whatsapp") {
+      if (!r.phone || !(await whatsappReady("verification"))) throw new HttpError(400, "Codes by WhatsApp aren't available for this document. Use email instead.");
+      const wa = await sendWhatsApp("verification", r.phone, { recipientName: r.name, senderName: env.ownerName, title: env.title, code: issued.code, minutes: issued.minutes }, { envelopeId: env._id });
+      if (!wa.ok) throw new HttpError(503, "We couldn't send the code on WhatsApp right now. Try email instead, or contact the sender.");
+      await logAudit(env._id, "otp_sent", { actor: r.name, email: r.email, ip, details: `Verification code sent on WhatsApp to ${maskPhone(r.phone)}` });
+      return NextResponse.json({ ok: true, sentTo: maskPhone(r.phone), minutes: issued.minutes });
+    }
     const sent = await mails.verificationCode(r.email, r.name, issued.code, env.title, env.ownerName, issued.minutes);
-    if (!sent) throw new HttpError(503, "We couldn't send the code because email isn't working right now. Please contact the sender.");
+    if (!sent) throw new HttpError(503, r.phone && (await whatsappReady("verification")) ? "We couldn't email the code right now. Try WhatsApp instead." : "We couldn't send the code because email isn't working right now. Please contact the sender.");
     await logAudit(env._id, "otp_sent", { actor: r.name, email: r.email, ip, details: `Verification code sent to ${maskEmail(r.email)}` });
     return NextResponse.json({ ok: true, sentTo: maskEmail(r.email), minutes: issued.minutes });
   }
@@ -37,7 +46,7 @@ export const POST = route(async (req: Request, { params }: TokenCtx) => {
     }
     const now = new Date();
     await (await envelopes()).updateOne({ _id: env._id }, { $set: { "recipients.$[me].emailVerifiedAt": now } }, { arrayFilters: [{ "me.token": token }] });
-    await logAudit(env._id, "email_verified", { actor: r.name, email: r.email, ip, ua: req.headers.get("user-agent") ?? undefined, details: `Confirmed access to ${r.email}` });
+    await logAudit(env._id, "email_verified", { actor: r.name, email: r.email, ip, ua: req.headers.get("user-agent") ?? undefined, details: "Entered the correct one-time verification code" });
     const c = await verifiedCookie(token);
     const res = NextResponse.json({ ok: true, verified: true });
     res.cookies.set(c.name, c.value, c.options);

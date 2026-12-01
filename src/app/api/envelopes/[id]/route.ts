@@ -7,6 +7,8 @@ import { loadOwned, type Ctx } from "@/lib/owned";
 import { token as newToken } from "@/lib/utils";
 import type { Recipient } from "@/lib/types";
 import { applyPolicy, verificationPolicyFor } from "@/lib/verification";
+import { getSettings } from "@/lib/settings";
+import { normalizePhone } from "@/lib/phone";
 
 export const GET = route(async (_req: Request, { params }: Ctx) => {
   const { env } = await loadOwned((await params).id);
@@ -22,6 +24,8 @@ const recipient = z.object({
   color: z.string().max(20),
   accessCode: z.string().trim().max(32).nullable().optional(),
   verifyEmail: z.boolean().optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  notify: z.enum(["email", "whatsapp", "both"]).optional(),
 });
 const field = z.object({
   id: z.string().min(1).max(40),
@@ -59,8 +63,14 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
   if (d.recipients) {
     const prev = new Map(env.recipients.map((r) => [r.id, r]));
     const policy = await verificationPolicyFor(env.ownerId);
+    const { whatsapp } = await getSettings();
+    for (const r of d.recipients) {
+      if (r.phone && !normalizePhone(r.phone, whatsapp.countryCode)) throw new HttpError(400, `Check the WhatsApp number for ${r.name} — include the country code, e.g. +260 977 123 456`);
+    }
     $set.recipients = d.recipients.map<Recipient>((r) => ({
       ...r, accessCode: r.accessCode || null,
+      phone: normalizePhone(r.phone, whatsapp.countryCode),
+      notify: normalizePhone(r.phone, whatsapp.countryCode) ? (r.notify ?? "both") : "email",
       verifyEmail: applyPolicy(policy, r, r.verifyEmail === undefined),
       status: "pending", token: prev.get(r.id)?.token ?? newToken(),
     }));

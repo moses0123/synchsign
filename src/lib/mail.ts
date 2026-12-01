@@ -117,6 +117,12 @@ export const mails = {
     sendMail("signerDone", to, `${who} signed "${title}"`, `${esc(who)} just signed`,
       `<p><strong>${esc(who)}</strong> completed their part of <strong>${esc(title)}</strong>.</p>`,
       { href: link, label: "Track progress" }),
+  riskAlert: (to: string, title: string, who: string, level: string, flags: string[], link: string) =>
+    sendMail("riskAlert", to, `Review needed: ${who}'s signature on "${title}"`, `${level} risk signature`,
+      `<p><strong>${esc(who)}</strong> completed <strong>${esc(title)}</strong>, but SyncSign noticed something unusual:</p>
+      <ul style="padding-left:18px;margin:12px 0">${flags.map((f) => `<li style="margin:4px 0">${esc(f)}</li>`).join("")}</ul>
+      <p>This doesn't mean the signature is invalid — check the evidence on the envelope and confirm with the signer if anything looks wrong.</p>`,
+      { href: link, label: "Review evidence" }),
   verificationCode: (to: string, name: string, code: string, title: string, from: string, minutes: number) =>
     sendMail("verification", to, `${code} is your SyncSign verification code`, "Confirm it's you",
       `<p>Hi ${esc(name)},</p><p>Use this code to open <strong>${esc(title)}</strong> from ${esc(from)}:</p>

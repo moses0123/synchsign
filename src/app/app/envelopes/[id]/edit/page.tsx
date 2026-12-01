@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDown, ArrowLeft, ArrowUp, Check, ChevronRight, Copy, KeyRound, LayoutTemplate, Loader2, MousePointer2,
-  Plus, Send, Trash2, UserPlus, Users, X, CloudCheck, MailCheck,
+  Plus, Send, Trash2, UserPlus, Users, X, CloudCheck, MailCheck, MessageCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Button, Modal, Segmented, Spinner, api } from "@/components/ui";
@@ -17,7 +17,7 @@ import { FIELD_META, FIELD_ORDER } from "@/lib/fields";
 import { cn, uid } from "@/lib/utils";
 
 type Step = "recipients" | "fields" | "review";
-interface Me { name: string; email: string; emailVerification?: { mode: "off" | "optional" | "required"; defaultOn: boolean } }
+interface Me { name: string; email: string; emailVerification?: { mode: "off" | "optional" | "required"; defaultOn: boolean }; whatsapp?: boolean }
 const STEPS: { v: Step; l: string }[] = [{ v: "recipients", l: "Recipients" }, { v: "fields", l: "Fields" }, { v: "review", l: "Review & send" }];
 
 export default function EditEnvelope({ params }: { params: Promise<{ id: string }> }) {
@@ -46,7 +46,7 @@ export default function EditEnvelope({ params }: { params: Promise<{ id: string 
   const payload = useMemo(() => ({
     ...meta,
     expiresAt: meta.expiresAt ? new Date(meta.expiresAt + "T23:59:59").toISOString() : null,
-    recipients: recipients.filter((r) => r.name.trim() && /\S+@\S+\.\S+/.test(r.email)).map(({ id, name, email, role, order, color, accessCode, verifyEmail }) => ({ id, name, email, role, order, color, accessCode: accessCode || null, verifyEmail: Boolean(verifyEmail) })),
+    recipients: recipients.filter((r) => r.name.trim() && /\S+@\S+\.\S+/.test(r.email)).map(({ id, name, email, phone, notify, role, order, color, accessCode, verifyEmail }) => ({ id, name, email, phone: phone?.trim() ? phone.trim() : null, notify: notify ?? "both", role, order, color, accessCode: accessCode || null, verifyEmail: Boolean(verifyEmail) })),
     fields,
   }), [meta, recipients, fields]);
 
@@ -127,10 +127,10 @@ function RecipientsStep({ recipients, setRecipients, order, setOrder, me, onNext
   const meta = { signingOrder: order };
   const vMode = me?.emailVerification?.mode ?? "off";
   const vDefault = Boolean(me?.emailVerification?.defaultOn);
-  const add = (p?: { name: string; email: string }) => {
+  const add = (p?: { name: string; email: string; phone?: string }) => {
     const order = recipients.length ? Math.max(...recipients.map((r) => r.order)) + 1 : 1;
     setRecipients([...recipients, {
-      id: uid(), name: p?.name ?? "", email: p?.email ?? "", role: "signer", order,
+      id: uid(), name: p?.name ?? "", email: p?.email ?? "", phone: p?.phone ?? "", notify: "both", role: "signer", order,
       color: RECIPIENT_COLORS[recipients.length % RECIPIENT_COLORS.length]!, status: "pending", token: "", accessCode: null,
       verifyEmail: vMode === "required" || (vMode === "optional" && vDefault),
     }]);
@@ -144,12 +144,13 @@ function RecipientsStep({ recipients, setRecipients, order, setOrder, me, onNext
   };
   const sorted = [...recipients].sort((a, b) => a.order - b.order);
   const hasMe = me && recipients.some((r) => r.email === me.email);
-  const [book, setBook] = useState<{ name: string; email: string }[]>([]);
-  useEffect(() => { api<{ contacts: { name: string; email: string }[] }>("/api/contacts").then((d) => setBook(d.contacts)).catch(() => {}); }, []);
+  const [book, setBook] = useState<{ name: string; email: string; phone?: string }[]>([]);
+  useEffect(() => { api<{ contacts: { name: string; email: string; phone?: string }[] }>("/api/contacts").then((d) => setBook(d.contacts)).catch(() => {}); }, []);
+  const wa = Boolean(me?.whatsapp);
   const suggestions = book.filter((c) => !recipients.some((r) => r.email === c.email)).slice(0, 6);
   const onEmail = (r: ClientRecipient, email: string) => {
     const hit = book.find((c) => c.email === email.toLowerCase());
-    update(r.id, { email, ...(hit && !r.name.trim() ? { name: hit.name } : {}) });
+    update(r.id, { email, ...(hit && !r.name.trim() ? { name: hit.name } : {}), ...(hit?.phone && !r.phone?.trim() ? { phone: hit.phone } : {}) });
   };
 
   return (
@@ -181,6 +182,20 @@ function RecipientsStep({ recipients, setRecipients, order, setOrder, me, onNext
                 <div className="grid flex-1 gap-3 sm:grid-cols-2">
                   <input className="input" placeholder="Full name" value={r.name} onChange={(e) => update(r.id, { name: e.target.value })} />
                   <input className="input" placeholder="Email address" type="email" list="contact-book" value={r.email} onChange={(e) => onEmail(r, e.target.value.trim())} />
+                  {wa && (
+                    <>
+                      <div className="relative">
+                        <MessageCircle className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-600" />
+                        <input className="input pl-9" placeholder="WhatsApp number (optional)" type="tel" inputMode="tel" autoComplete="tel" value={r.phone ?? ""} onChange={(e) => update(r.id, { phone: e.target.value })} />
+                      </div>
+                      <select className="input" value={r.phone?.trim() ? r.notify ?? "both" : "email"} disabled={!r.phone?.trim()} onChange={(e) => update(r.id, { notify: e.target.value as ClientRecipient["notify"] })}
+                        title={r.phone?.trim() ? "How this person gets their link, reminders and the final documents" : "Add a WhatsApp number to send on WhatsApp too"}>
+                        <option value="both">Send by email and WhatsApp</option>
+                        <option value="whatsapp">Send by WhatsApp only</option>
+                        <option value="email">Send by email only</option>
+                      </select>
+                    </>
+                  )}
                   <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
                     <select className="input !w-auto !py-2" value={r.role} onChange={(e) => update(r.id, { role: e.target.value as RecipientRole })}>
                       <option value="signer">Needs to sign</option>
@@ -239,7 +254,7 @@ function RecipientsStep({ recipients, setRecipients, order, setOrder, me, onNext
           <p className="mb-2 text-xs font-medium text-muted">Recent contacts</p>
           <div className="flex flex-wrap gap-1.5">
             {suggestions.map((c) => (
-              <button key={c.email} onClick={() => add(c)} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium hover:border-sky-300">
+              <button key={c.email} onClick={() => add({ name: c.name, email: c.email, phone: c.phone })} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium hover:border-sky-300">
                 <Plus className="h-3 w-3" />{c.name}
               </button>
             ))}
@@ -586,6 +601,7 @@ function ReviewStep({ env, recipients, fields, meta, setMeta, self, flush, onBac
               {r.role === "cc" ? "Gets a copy" : r.role === "approver" ? "Approves" : `${fields.filter((f) => f.recipientId === r.id).length} fields`}
               {r.accessCode ? <span className="block text-amber-600">Access code</span> : null}
               {r.verifyEmail && r.role !== "cc" ? <span className="block text-sky-700 dark:text-sky-400">Email verification</span> : null}
+              {r.phone?.trim() && r.notify !== "email" ? <span className="block text-emerald-700 dark:text-emerald-400">{r.notify === "whatsapp" ? "WhatsApp only" : "Email + WhatsApp"}</span> : null}
             </span>
           </motion.div>
         ))}

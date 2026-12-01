@@ -6,7 +6,8 @@ import type { Envelope, Recipient } from "./types";
 import { logAudit, getAudit } from "./audit";
 import { APP_URL, mails } from "./mail";
 import { notifyOwner } from "./notify";
-import { buildCertificatePdf, buildSignedPdf, sha256, type AuditRow } from "./pdf";
+import { deliverCompleted, deliverInvite } from "./deliver";
+import { buildCertificatePdf, buildSignedPdf, pageFingerprints, sha256, type AuditRow } from "./pdf";
 
 export const actionable = (r: Recipient) => r.role === "signer" || r.role === "approver";
 export const isDone = (r: Recipient) => r.status === "signed" || r.status === "approved";
@@ -45,11 +46,11 @@ export async function dispatch(env: Envelope) {
     if (r.status !== "pending") continue;
     r.status = "sent";
     r.sentAt = now;
-    // It's this person's turn: email them their personal signing link
-    const emailed = await mails.invite(r.email, r.name, env.ownerName, env.title, env.message, signLink(r), r.role);
+    // It's this person's turn: send their personal signing link by email and/or WhatsApp
+    const d = await deliverInvite(env, r, signLink(r));
     await logAudit(env._id, "delivered", {
       actor: r.name, email: r.email,
-      details: emailed ? `Signing link emailed (${r.role})` : `Their turn (${r.role}) — email NOT sent; see Admin → Email log. Share the link manually.`,
+      details: d.any ? d.summary : `Their turn (${r.role}) — nothing could be sent: ${d.summary}. Share the link manually.`,
     });
   }
   await col.updateOne({ _id: env._id }, { $set: { recipients: env.recipients, updatedAt: now } });
@@ -75,7 +76,8 @@ export async function finalize(env: Envelope) {
   const fid = await saveFile(signed, `${env.title} (signed).pdf`, { envelopeId: env._id, kind: "final" });
   const cid = await saveFile(cert, `${env.title} (certificate).pdf`, { envelopeId: env._id, kind: "certificate" });
   const certificateHash = sha256(cert);
-  await col.updateOne({ _id: env._id }, { $set: { status: "completed", completedAt: env.completedAt, completedFileId: fid, certificateFileId: cid, completedHash: hash, certificateHash, updatedAt: new Date() } });
+  const completedPageHashes = await pageFingerprints(signed).catch(() => null);
+  await col.updateOne({ _id: env._id }, { $set: { status: "completed", completedAt: env.completedAt, completedFileId: fid, certificateFileId: cid, completedHash: hash, certificateHash, completedPageHashes, updatedAt: new Date() } });
   await logAudit(env._id, "completed", { actor: "SyncSign", details: `Final SHA-256 ${hash}` });
   await notifyOwner(env, "completed", "All parties");
 
@@ -83,7 +85,7 @@ export async function finalize(env: Envelope) {
   for (const r of env.recipients) {
     if (notified.has(r.email)) continue;
     notified.add(r.email);
-    await mails.completed(r.email, r.name, env.title, `${signLink(r)}?done=1`);
+    await deliverCompleted(env, r, `${signLink(r)}?done=1`);
   }
   if (!notified.has(env.ownerEmail)) await mails.completed(env.ownerEmail, env.ownerName, env.title, `${APP_URL()}/app/envelopes/${env._id}`);
 }

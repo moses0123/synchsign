@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft, Ban, Bell, Check, CheckCircle2, Clock, Copy, Download, Eye, FileDown, Link2, MoreHorizontal,
   PenLine, Send, ShieldCheck, Trash2, UserCog, XCircle, Fingerprint, Mail, KeyRound, Files, Share2, Award,
-  MailCheck,
+  MailCheck, MapPin, MapPinOff, ShieldAlert, Package, MessageCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Button, Modal, Spinner, StatusBadge, api } from "@/components/ui";
@@ -14,6 +14,8 @@ import { PdfViewer } from "@/components/pdf-viewer";
 import type { ClientEnvelope, ClientRecipient } from "@/lib/client-types";
 import { FIELD_META } from "@/lib/fields";
 import { cn, fmtDate, timeAgo } from "@/lib/utils";
+import { EvidencePanel, RiskBadge } from "@/components/evidence-panel";
+import { prettyPhone } from "@/lib/phone";
 
 interface AuditEvent { _id: string; action: string; at: string; actor?: string; email?: string; ip?: string; details?: string }
 
@@ -21,6 +23,7 @@ const EVENT_ICON: Record<string, typeof Send> = {
   created: Files, sent: Send, delivered: Mail, viewed: Eye, signed: PenLine, approved: CheckCircle2, declined: XCircle,
   completed: ShieldCheck, voided: Ban, reminded: Bell, downloaded: Download, code_verified: KeyRound, code_failed: KeyRound,
   corrected: UserCog, expired: Clock, updated: Files, otp_sent: Mail, otp_failed: KeyRound, email_verified: MailCheck,
+  evidence: MapPin, risk_flagged: ShieldAlert, location_declined: MapPinOff,
 };
 
 export default function EnvelopePage({ params }: { params: Promise<{ id: string }> }) {
@@ -29,7 +32,7 @@ export default function EnvelopePage({ params }: { params: Promise<{ id: string 
   const search = useSearchParams();
   const [env, setEnv] = useState<ClientEnvelope | null>(null);
   const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [tab, setTab] = useState<"activity" | "document">("activity");
+  const [tab, setTab] = useState<"activity" | "evidence" | "document">("activity");
   const [busy, setBusy] = useState<string | null>(null);
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidReason, setVoidReason] = useState("");
@@ -109,6 +112,7 @@ export default function EnvelopePage({ params }: { params: Promise<{ id: string 
               <Button variant="outline" onClick={() => setVoidOpen(true)} className="!text-rose-500"><Ban className="h-4 w-4" />Void</Button>
             </>
           )}
+          <a href={`/api/envelopes/${id}/evidence`} title="Signed PDF, certificate, audit log and evidence in one ZIP"><Button variant="outline"><Package className="h-4 w-4" />Evidence pack</Button></a>
           <a href={`/api/envelopes/${id}/file?download=1`} title="Download original"><Button variant="ghost" size="icon" aria-label="Download original"><Download className="h-4 w-4" /></Button></a>
           <div className="relative">
             <Button variant="ghost" size="icon" onClick={() => setMenu(!menu)} aria-label="More"><MoreHorizontal className="h-5 w-5" /></Button>
@@ -159,8 +163,11 @@ export default function EnvelopePage({ params }: { params: Promise<{ id: string 
                       {r.role === "cc" && env.status === "completed" ? <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Copy sent</span> : <StatusBadge status={r.status} recipient />}
                     </div>
                     <p className="truncate text-xs text-muted">{r.email} · {r.role === "cc" ? "copy" : r.role}</p>
-                    {(r.verifyEmail || r.accessCode) && r.role !== "cc" && (
+                    {r.phone && <p className="flex items-center gap-1 truncate text-xs text-muted"><MessageCircle className="h-3 w-3 shrink-0 text-emerald-600" />{prettyPhone(r.phone)}{r.notify === "whatsapp" ? " · WhatsApp only" : r.notify === "email" ? " · email only" : ""}</p>}
+                    {(r.verifyEmail || r.accessCode || r.evidence) && r.role !== "cc" && (
                       <p className="mt-1 flex flex-wrap gap-1">
+                        {r.evidence && <RiskBadge risk={r.evidence.risk} onClick={() => { setTab("evidence"); setTimeout(() => document.getElementById(`evidence-${r.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 120); }} />}
+                        {r.evidence?.geo && <span className="inline-flex max-w-[180px] items-center gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted" title={r.evidence.geo.address ?? undefined}><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{r.evidence.geo.address?.split(", ").slice(-2).join(", ") ?? "Location captured"}</span></span>}
                         {r.verifyEmail && <span className={cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold", r.emailVerifiedAt ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-sky-500/10 text-sky-700 dark:text-sky-300")}><MailCheck className="h-3 w-3" />{r.emailVerifiedAt ? "Email verified" : "Email verification"}</span>}
                         {r.accessCode && <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"><KeyRound className="h-3 w-3" />Access code</span>}
                       </p>
@@ -173,6 +180,7 @@ export default function EnvelopePage({ params }: { params: Promise<{ id: string 
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         <button onClick={() => copy(r.link!, "Signing link")} className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-xs font-semibold hover:text-sky-600"><Link2 className="h-3.5 w-3.5" />Copy link</button>
                         <button onClick={() => share(r)} className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-xs font-semibold hover:text-sky-600"><Share2 className="h-3.5 w-3.5" />Share</button>
+                        {r.phone && <a href={`https://wa.me/${r.phone}?text=${encodeURIComponent(`Hi ${r.name.split(" ")[0]}, please ${r.role === "approver" ? "approve" : "sign"} “${env.title}” here: ${r.link}`)}`} target="_blank" rel="noreferrer" title="Open WhatsApp with the link ready to send from your own phone" className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-xs font-semibold hover:text-emerald-600"><MessageCircle className="h-3.5 w-3.5" />WhatsApp</a>}
                         <button onClick={() => setCorrect(r)} className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-xs font-semibold hover:text-sky-600"><UserCog className="h-3.5 w-3.5" />Correct</button>
                         {r.email === env.ownerEmail && <Link href={`/sign/${r.token}`} className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-2 py-1 text-xs font-semibold text-white"><PenLine className="h-3.5 w-3.5" />Sign now</Link>}
                       </div>
@@ -195,14 +203,14 @@ export default function EnvelopePage({ params }: { params: Promise<{ id: string 
         {/* Activity + document */}
         <div className="min-w-0">
           <div className="mb-4 inline-flex rounded-xl border border-line bg-surface-2 p-1">
-            {(["activity", "document"] as const).map((t) => (
+            {(["activity", "evidence", "document"] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={cn("relative rounded-lg px-4 py-1.5 text-sm font-semibold capitalize", tab === t ? "text-ink" : "text-muted")}>
                 {tab === t && <motion.span layoutId="env-tab" className="absolute inset-0 -z-10 rounded-lg bg-surface shadow-soft" />}
                 {t}
               </button>
             ))}
           </div>
-          {tab === "activity" ? (
+          {tab === "evidence" ? <EvidencePanel recipients={env.recipients} /> : tab === "activity" ? (
             <div className="card p-5">
               <ol className="relative border-l-2 border-line pl-6">
                 {[...events].reverse().map((e, i) => {
@@ -210,10 +218,10 @@ export default function EnvelopePage({ params }: { params: Promise<{ id: string 
                   return (
                     <motion.li key={e._id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.03 }} className="relative pb-5 last:pb-0">
                       <span className={cn("absolute -left-[37px] grid h-7 w-7 place-items-center rounded-full ring-4 ring-surface",
-                        e.action === "completed" || e.action === "signed" || e.action === "approved" || e.action === "email_verified" ? "bg-emerald-500 text-white" : e.action === "declined" || e.action === "voided" || e.action === "code_failed" || e.action === "otp_failed" ? "bg-rose-500 text-white" : "bg-sky-500/15 text-sky-600")}>
+                        e.action === "completed" || e.action === "signed" || e.action === "approved" || e.action === "email_verified" ? "bg-emerald-500 text-white" : e.action === "declined" || e.action === "voided" || e.action === "code_failed" || e.action === "otp_failed" || e.action === "risk_flagged" ? "bg-rose-500 text-white" : "bg-sky-500/15 text-sky-600")}>
                         <I className="h-3.5 w-3.5" />
                       </span>
-                      <p className="text-sm"><span className="font-semibold">{e.actor ?? "SyncSign"}</span> <span className="text-muted">{({ otp_sent: "was sent a verification code", otp_failed: "entered a wrong verification code", email_verified: "verified their email", code_verified: "entered the access code", code_failed: "entered a wrong access code" } as Record<string, string>)[e.action] ?? e.action.replace("_", " ")}</span></p>
+                      <p className="text-sm"><span className="font-semibold">{e.actor ?? "SyncSign"}</span> <span className="text-muted">{({ otp_sent: "was sent a verification code", otp_failed: "entered a wrong verification code", email_verified: "verified their email", code_verified: "entered the access code", code_failed: "entered a wrong access code", evidence: "— signing evidence captured", risk_flagged: "flagged an unusual signature", location_declined: "declined to share their location" } as Record<string, string>)[e.action] ?? e.action.replace("_", " ")}</span></p>
                       {e.details && <p className="text-xs text-muted">{e.details}</p>}
                       <p className="mt-0.5 text-[11px] text-muted">{fmtDate(e.at, true)}{e.ip && e.ip !== "unknown" ? ` · IP ${e.ip}` : ""}</p>
                     </motion.li>
@@ -252,12 +260,12 @@ export default function EnvelopePage({ params }: { params: Promise<{ id: string 
 }
 
 function CorrectModal({ env, r, onClose, onDone }: { env: ClientEnvelope; r: ClientRecipient | null; onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [exp, setExp] = useState(""); const [busy, setBusy] = useState(false);
-  useEffect(() => { if (r) { setName(r.name); setEmail(r.email); setExp(env.expiresAt ? env.expiresAt.slice(0, 10) : ""); } }, [r, env.expiresAt]);
+  const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [phone, setPhone] = useState(""); const [exp, setExp] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { if (r) { setName(r.name); setEmail(r.email); setPhone(r.phone ? `+${r.phone}` : ""); setExp(env.expiresAt ? env.expiresAt.slice(0, 10) : ""); } }, [r, env.expiresAt]);
   async function save() {
     setBusy(true);
     try {
-      await api(`/api/envelopes/${env._id}/correct`, { method: "POST", json: { recipientId: r!.id, name, email, expiresAt: exp ? new Date(exp + "T23:59:59").toISOString() : null } });
+      await api(`/api/envelopes/${env._id}/correct`, { method: "POST", json: { recipientId: r!.id, name, email, phone: phone.trim() || null, expiresAt: exp ? new Date(exp + "T23:59:59").toISOString() : null } });
       toast.success(email !== r!.email ? "Corrected — a fresh link was sent" : "Envelope corrected"); onClose(); onDone();
     } catch (e) { toast.error((e as Error).message); }
     setBusy(false);
@@ -265,10 +273,11 @@ function CorrectModal({ env, r, onClose, onDone }: { env: ClientEnvelope; r: Cli
   return (
     <Modal open={Boolean(r)} onClose={onClose} title="Correct recipient"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={save} loading={busy}>Save correction</Button></>}>
-      <p className="mb-4 text-sm text-muted">Changing the email invalidates the old link and sends a new one. Completed signatures are kept.</p>
+      <p className="mb-4 text-sm text-muted">Changing the email invalidates the old link and sends a new one. A new WhatsApp number gets the link right away. Completed signatures are kept.</p>
       <div className="space-y-3">
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
         <input className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" type="email" />
+        <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="WhatsApp number (optional)" type="tel" inputMode="tel" />
         <label className="block"><span className="label">Expiry</span><input type="date" className="input" value={exp} onChange={(e) => setExp(e.target.value)} /></label>
       </div>
     </Modal>
